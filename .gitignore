@@ -1,0 +1,18 @@
+# 系统垃圾文件
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 编辑器
+.vscode/
+.idea/
+*.swp
+
+# 测试产物
+/tmp/
+*.log
+screenshots/
+
+# 绝不提交：用户的真实账目备份
+记账备份-*.json
+记账明细-*.csv
