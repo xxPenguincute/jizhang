@@ -15,8 +15,9 @@
 | 手动记一笔（金额/分类/日期/备注） | ❌ 自动连接微信、支付宝、银行卡 |
 | 自定义记账周期起始日 | ❌ 导入微信/支付宝账单文件 |
 | 支出/收入分类可增删 | ❌ 多账户与余额管理 |
-| 分类占比 + 周期趋势统计 | ❌ 预算与超支提醒 |
-| 导出备份 / 恢复 / 导出 CSV | ❌ 多人共享、云端账号体系 |
+| 分类占比 + 周期趋势统计 | ❌ 多套预算 / 按分类分项预算 |
+| 每周期支出预算 + 超支提示（房租不计入，可开关） | ❌ 多人共享、云端账号体系 |
+| 导出备份 / 恢复 / 导出 CSV | |
 
 **关于「自动连接账单」**：用户问过两次，已经明确答复**做不到**——微信/支付宝不对第三方开放读取个人账单的接口；读短信的路子 iOS 不允许；代登录抓取违规且危险。后来用户主动说「不需要导入功能」。**如果用户再提，先重述这个结论，不要直接动手去试。**
 
@@ -33,7 +34,9 @@
 ├── icon-512.png
 ├── tests/
 │   ├── test-cycle.js   ← 周期逻辑单元测试（node 直接跑）
-│   ├── test-inbox.mjs   ← 代记清单合并的端到端测试
+│   ├── test-inbox.mjs  ← 同上（Node + 本机 Chrome headless，零依赖）
+│   ├── test-exclude.mjs ← 「备注作主标题 + 排除某笔看其余」端到端测试
+│   ├── test-budget.mjs  ← 「每周期预算（房租不计入）」端到端测试
 │   └── screenshot.py   ← Playwright 端到端测试 + 截图
 └── CLAUDE.md / README.md
 ```
@@ -82,6 +85,10 @@ node tests/test-cycle.js
 {
   version: 1,
   settings: { startDay: 1 },          // 周期起始日，1-31
+  budget: {                           // 每周期支出预算（可选字段，旧数据/旧备份缺省时按未设置处理）
+    amount: 3000,                     // 0 或缺失 = 未设置；正数，两位小数
+    excludeRent: true                 // true = 房租不计入预算（默认）；false = 房租也计入
+  },
   categories: {
     expense: [{ n: '餐饮', e: '🍚' }],  // n=名字, e=emoji 图标
     income:  [{ n: '工资', e: '💰' }]
@@ -93,7 +100,8 @@ node tests/test-cycle.js
     category: '餐饮',        // 存的是分类名字符串，不是 id
     date: '2026-12-18',     // YYYY-MM-DD，本地时区
     note: '公司楼下牛肉面',
-    createdAt: 1766000000000
+    createdAt: 1766000000000,
+    exclude: true           // 可选：true = 用户手动「排除统计」，不计入任何合计/占比/趋势；没有该字段即正常计入
   }]
 }
 ```
@@ -103,6 +111,9 @@ node tests/test-cycle.js
 - **`category` 存名字而非 id**，所以用户删掉某个分类后，历史记录仍显示原分类名（`emojiOf()` 找不到时回落到 📦）。这是刻意的——删分类不该改写历史账目。
 - **`date` 是本地时区字符串**，比较用字符串比较。**不要改成 `Date` 对象或 ISO 时间戳**，会引入时区 bug（用户在 +8 区，UTC 解析会把日期整体偏一天）。
 - **`load()` 里有大量字段兜底**。旧备份文件恢复进来时靠它不崩。加字段时同步补兜底。
+- **`exclude` 是可选布尔标记**（2026-12-19 加）：纯附加字段，旧数据/旧备份没有它照样能读（视为未排除），所以没有升 KEY、不需要迁移。所有做金额合计 / 分类占比 / 趋势统计的地方都要先 `if(r.exclude) continue` 或 `.filter(r => !r.exclude && …)`；列表里仍要显示该记录（变淡划掉 + 标注「已排除」）。用户在记录编辑面板里点按钮切换，`renderExcludeBars()` 负责账本页/统计页顶部的提示条与「恢复全部」。
+- **列表主标题**：有 `note` 用 `note` 当主标题、`category` 退到第二行；没有 `note` 直接用 `category` 当主标题（`renderLedger`）。
+- **预算**（2026-12-19 加）：`budget` 是纯附加可选字段，`normBudget()` 在 `load()` 和 `doImport()` 里统一兜底（旧数据没有它也能读，视为未设置），所以没升 KEY、不需要迁移。预算按**周期**计算、每个周期通用；只统计 `type==='expense'` 且未 `exclude` 的记录。房租判定在 `isRentRecord()`：分类是「居住」**或**备注含「房租」「租金」——这是和用户确认过的口径，别悄悄放宽/收紧。**折算口径（用户 2026-12-19 明确指定）**：`(不含房租的实际支出 ÷ 已过天数) × 本周期总天数`，四舍五入到分，得到「折算整月」金额后再与预算比较；已过天数含今天、封顶为周期总天数（看历史周期时等于实际支出）。`budgetOf(cycle)` 算出实际/折算/剩余/百分比/超支，`renderBudget()` 画账本顶部（未过完周期显示「折算整月」「预计超支」，过完显示「已用」「已超支」，底部显示「实际已花 · 已过 x/y 天」），超支时进度条变红封顶。`openBudgetEditor()` 是设置弹层（金额 + 房租开关 + 清除预算）。设置页的开关/入口在 `renderSettings()` 里同步。
 
 **要改结构时**：把 `KEY` 升到 `jz_data_v2`，并在 `load()` 里写「读到 v1 就转换成 v2」的迁移逻辑，不要直接改 v1 的含义。用户手里还有导出的旧备份文件，`doImport()` 也得能吃下旧格式。
 
@@ -129,7 +140,7 @@ node tests/test-cycle.js
 - **只增不改**：往 `records` 里追加新记录，不要修改或删除已有的。手机端按 `id` 去重（已存在就跳过），所以重复推送同一份清单是安全的。想撤回记错的一笔：把它的 id 从 `inbox.json` 删掉没用（手机已经合并了），只能让用户在 App 里手动删。
 - 手机端校验：`id`(1-64 字符)、`type`、`amount`(有限正数)、`category`(1-20 字符)、`date`(严格的 `YYYY-MM-DD`) 任一不合格整条丢弃；`note` 截断到 200 字；`createdAt` 缺失用当前时间。
 - 写完后记得 `git push`（Pages 更新后手机打开 App 才拿得到）。`inbox.json` 在公开仓库里，用户已知情同意。
-- 改合并逻辑后跑 `python3 tests/test-inbox.mjs`。
+- 改合并逻辑后跑 `python3 tests/test-inbox.mjs`（实际用 `node tests/test-inbox.mjs`）。
 
 ## 6. 怎么测试
 
@@ -144,8 +155,14 @@ python3 -m http.server 8777
 python3 tests/screenshot.py
 # 截图输出在 /tmp/jz-build/，会打印 JS 报错；"JS 错误: 无" 才算过
 
-# 4. 代记清单合并测试（自带 8791 端口静态服务，无需先起 8777）
-python3 tests/test-inbox.mjs
+# 4. 代记清单合并测试（自带 8791 端口静态服务，零依赖：Node + 本机 Chrome headless）
+node tests/test-inbox.mjs
+
+# 5. 备注主标题 + 排除统计测试（自带 8792 端口；会往 /tmp/jz-build/ 写截图）
+node tests/test-exclude.mjs
+
+# 6. 预算测试（自带 8793 端口；会往 /tmp/jz-build/ 写截图）
+node tests/test-budget.mjs
 ```
 
 `screenshot.py` 会往 localStorage 灌一批假数据，然后走完「看账本 → 看统计 → 改周期 → 记一笔 → 保存」的流程，顺便出浅色/深色两套截图。**改了 UI 就跑一遍看截图**，布局问题（元素重叠、溢出、空格子）只有看图才能发现，验证器和单元测试抓不到。

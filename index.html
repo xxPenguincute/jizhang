@@ -155,6 +155,17 @@ nav button.active{color:var(--accent);}
 .row .cat{font-size:15px;}
 .row .note{font-size:12px;color:var(--text-tertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px;}
 .row .amt{font-size:16px;font-weight:600;flex:none;}
+/* 排除统计：被排除的记录仍在列表里，但变淡、划掉、不计入任何合计 */
+.row.excl .emoji,.row.excl .mid{opacity:.45;}
+.row.excl .amt{opacity:.55;text-decoration:line-through;}
+.exclbar{
+  display:flex;align-items:center;gap:8px;background:var(--surface);
+  border-radius:12px;padding:9px 12px;margin-bottom:10px;
+  font-size:12px;color:var(--text-secondary);line-height:1.5;
+}
+.exclbar .grow{flex:1;min-width:0;}
+.exclbar b{color:var(--text-primary);font-weight:600;}
+.exclbar button{color:var(--accent);font-size:12px;flex:none;padding:2px 4px;}
 
 .empty{text-align:center;padding:56px 20px;color:var(--text-tertiary);}
 .empty .e-ic{font-size:44px;margin-bottom:12px;}
@@ -207,6 +218,41 @@ select.inline{
 }
 .chip .x{color:var(--text-tertiary);font-size:15px;padding:0 2px;}
 .chip.add{color:var(--accent);}
+
+/* ---------- 预算 ---------- */
+.budget{margin-top:14px;padding-top:12px;border-top:1px solid var(--sep);}
+.b-empty{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;color:var(--text-tertiary);}
+.b-empty button{color:var(--accent);font-size:13px;flex:none;padding:2px 2px;}
+.b-head{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--text-secondary);margin-bottom:6px;}
+.b-head .b-edit{color:var(--accent);font-size:12px;padding:2px 2px;flex:none;}
+.b-nums{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:3px 8px;font-size:12px;color:var(--text-secondary);margin-bottom:7px;}
+.b-nums b{color:var(--text-primary);font-size:15px;font-weight:600;}
+.b-over{color:var(--expense);font-weight:600;}
+.btrack{height:7px;background:var(--surface-2);border-radius:4px;overflow:hidden;}
+.bfill{height:100%;background:var(--accent);border-radius:4px;min-width:2px;transition:width .35s ease;}
+.bfill.over{background:var(--expense);}
+.b-foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 8px;font-size:11px;color:var(--text-tertiary);margin-top:5px;}
+
+/* 开关 */
+.switch{
+  appearance:none;-webkit-appearance:none;flex:none;
+  width:48px;height:28px;border-radius:14px;background:var(--surface-2);position:relative;
+  transition:background .2s;margin:0;
+}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:left .2s;}
+.switch:checked{background:var(--accent);}
+.switch:checked::after{left:22px;}
+
+/* 预算编辑表单 */
+.bform{padding:16px 14px 6px;}
+.bform .bfl{font-size:12px;color:var(--text-secondary);margin-bottom:7px;}
+.bform .bfin{display:flex;align-items:center;gap:6px;background:var(--surface-2);border-radius:11px;padding:10px 14px;margin-bottom:14px;}
+.bform .bfin span{font-size:18px;color:var(--text-secondary);}
+.bform .bfin input{flex:1;min-width:0;background:none;border:none;outline:none;font-size:22px;font-weight:600;padding:0;}
+.bform .bfrow{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:15px;margin-bottom:10px;}
+.bform .bfhint{font-size:12px;color:var(--text-tertiary);line-height:1.6;margin-bottom:14px;}
+.bform .bfbtns{display:flex;gap:8px;padding-bottom:8px;}
+.bform .bfbtns .btn{padding:12px;}
 
 /* ---------- 弹层 ---------- */
 .mask{
@@ -328,7 +374,9 @@ textarea.json{
             <div><div class="k">结余</div><div class="v tnum" id="sumBalance">0.00</div></div>
           </div>
         </div>
+        <div class="budget" id="budgetBox"></div>
       </div>
+      <div class="exclbar" id="ledgerExclBar" style="display:none"></div>
       <div id="ledgerList"></div>
     </section>
 
@@ -338,6 +386,7 @@ textarea.json{
         <button class="active" data-stype="expense">支出</button>
         <button data-stype="income">收入</button>
       </div>
+      <div class="exclbar" id="statsExclBar" style="display:none"></div>
       <div class="card">
         <div class="card-title">本周期分类占比</div>
         <div id="catBars"></div>
@@ -358,6 +407,13 @@ textarea.json{
         </div>
       </div>
       <div class="hint" id="cycleHint"></div>
+
+      <div class="sechead">预算</div>
+      <div class="list">
+        <div class="item" id="btnBudget"><div class="ik">每周期支出预算</div><div class="iv" id="budgetSetVal">未设置</div><div class="chev">›</div></div>
+        <label class="item plain" for="budgetRentChk"><div class="ik">房租不计入预算</div><input type="checkbox" class="switch" id="budgetRentChk"></label>
+      </div>
+      <div class="hint">预算按记账周期计算，每个周期通用。分类为「居住」或备注含「房租」「租金」的支出算作房租；被排除统计的记录也不计入预算。</div>
 
       <div class="sechead">支出分类</div>
       <div class="list"><div class="chips" id="chipsExpense"></div></div>
@@ -414,6 +470,9 @@ textarea.json{
       <input type="text" id="noteInput" placeholder="备注（可不填）" maxlength="50">
       <input type="date" id="dateInput">
     </div>
+    <div id="entryExcludeWrap" style="display:none;padding:0 12px 12px;">
+      <div class="btn" id="entryExcludeBtn">排除这笔，不计入统计</div>
+    </div>
   </div>
   <div class="keypad" id="keypad">
     <div class="key" data-k="1">1</div><div class="key" data-k="2">2</div><div class="key" data-k="3">3</div>
@@ -446,6 +505,7 @@ const KEY = 'jz_data_v1';
 const DEFAULT_DATA = {
   version: 1,
   settings: { startDay: 1 },
+  budget: { amount: 0, excludeRent: true },   // amount=0 表示未设置
   categories: {
     expense: [
       {n:'餐饮',e:'🍚'},{n:'买菜',e:'🥬'},{n:'交通',e:'🚇'},{n:'购物',e:'🛍️'},{n:'居住',e:'🏠'},
@@ -462,6 +522,13 @@ const DEFAULT_DATA = {
 
 let data = load();
 
+function normBudget(b){
+  b = (b && typeof b === 'object') ? b : {};
+  const amount = (typeof b.amount === 'number' && isFinite(b.amount) && b.amount > 0)
+    ? Math.round(b.amount * 100) / 100 : 0;
+  return { amount, excludeRent: b.excludeRent !== false };
+}
+
 function load(){
   try{
     const raw = localStorage.getItem(KEY);
@@ -470,6 +537,7 @@ function load(){
     // 兜底，防止旧数据缺字段
     if(!d.settings) d.settings = {startDay:1};
     if(typeof d.settings.startDay !== 'number') d.settings.startDay = 1;
+    d.budget = normBudget(d.budget);
     if(!d.categories) d.categories = structuredClone(DEFAULT_DATA.categories);
     if(!Array.isArray(d.categories.expense)) d.categories.expense = structuredClone(DEFAULT_DATA.categories.expense);
     if(!Array.isArray(d.categories.income)) d.categories.income = structuredClone(DEFAULT_DATA.categories.income);
@@ -631,7 +699,10 @@ function renderLedger(){
   const c = currentCycle();
   const rs = recordsIn(c);
   let exp = 0, inc = 0;
-  for(const r of rs){ if(r.type === 'expense') exp += r.amount; else inc += r.amount; }
+  for(const r of rs){
+    if(r.exclude) continue;                 // 被排除的记录不计入合计
+    if(r.type === 'expense') exp += r.amount; else inc += r.amount;
+  }
   document.getElementById('sumExpense').textContent = money(exp);
   document.getElementById('sumIncome').textContent = money(inc);
   const bal = inc - exp;
@@ -652,19 +723,28 @@ function renderLedger(){
   for(const ds of dates){
     const items = groups[ds].slice().sort((a,b)=> (b.createdAt||0) - (a.createdAt||0));
     let de = 0, di = 0;
-    for(const r of items){ if(r.type==='expense') de += r.amount; else di += r.amount; }
+    for(const r of items){
+      if(r.exclude) continue;               // 被排除的记录不计入当天小计
+      if(r.type==='expense') de += r.amount; else di += r.amount;
+    }
     let stat = [];
     if(de > 0) stat.push('支出 ' + money(de));
     if(di > 0) stat.push('收入 ' + money(di));
+    if(stat.length === 0 && items.some(r => r.exclude)) stat.push('已排除');
     html += '<div class="daygroup"><div class="dayhead"><span>' + dayLabel(ds) + '</span>' +
             '<span class="tnum">' + stat.join('　') + '</span></div><div class="daylist">';
     for(const r of items){
       const sign = r.type === 'expense' ? '-' : '+';
       const cls = r.type === 'expense' ? 'c-exp' : 'c-inc';
-      html += '<div class="row" data-id="' + r.id + '">' +
+      const ex = !!r.exclude;
+      // 主标题：有备注用备注，没备注用分类；有备注时分类退到第二行
+      const title = r.note ? r.note : r.category;
+      const sub = r.note ? r.category : '';
+      const subline = sub + (sub && ex ? ' · ' : '') + (ex ? '已排除，不计入统计' : '');
+      html += '<div class="row' + (ex ? ' excl' : '') + '" data-id="' + r.id + '">' +
         '<div class="emoji">' + esc(emojiOf(r.type, r.category)) + '</div>' +
-        '<div class="mid"><div class="cat">' + esc(r.category) + '</div>' +
-        (r.note ? '<div class="note">' + esc(r.note) + '</div>' : '') +
+        '<div class="mid"><div class="cat">' + esc(title) + '</div>' +
+        (subline ? '<div class="note">' + esc(subline) + '</div>' : '') +
         '</div>' +
         '<div class="amt tnum ' + cls + '">' + sign + money(r.amount) + '</div></div>';
     }
@@ -680,12 +760,135 @@ function esc(s){
   return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 }
 
+/* ---------- 排除统计 ---------- */
+// 把某一笔（例如房租）标成「不计入统计」，看其余消费的情况；可随时恢复
+function renderExcludeBars(){
+  const ex = recordsIn(currentCycle()).filter(r => r.exclude);
+  const bars = [document.getElementById('ledgerExclBar'), document.getElementById('statsExclBar')];
+  if(ex.length === 0){
+    bars.forEach(b => { b.style.display = 'none'; b.innerHTML = ''; });
+    return;
+  }
+  const sum = ex.reduce((s, r) => s + r.amount, 0);
+  bars.forEach(b => {
+    b.style.display = 'flex';
+    b.innerHTML = '<div class="grow">已排除 <b>' + ex.length + ' 笔</b>（¥' + money(sum) + '），不计入合计与统计</div>' +
+                  '<button type="button">恢复全部</button>';
+    b.querySelector('button').onclick = clearExcludedInCycle;
+  });
+}
+function clearExcludedInCycle(){
+  let n = 0;
+  for(const r of recordsIn(currentCycle())){ if(r.exclude){ delete r.exclude; n++; } }
+  if(n === 0) return;
+  save(); renderAll(); renderSettings();
+  toast('已恢复计入 ' + n + ' 笔');
+}
+
+/* ---------- 预算（房租不计入） ---------- */
+// 房租判定：分类是「居住」，或备注里写了「房租」/「租金」。被排除统计的记录也不计入预算。
+function isRentRecord(r){
+  if(r.type !== 'expense') return false;
+  if(/房租|租金/.test(r.note || '')) return true;
+  return r.category === '居住';
+}
+function budgetOf(cycle){
+  const b = normBudget(data.budget);
+  let spent = 0, rent = 0;
+  for(const r of recordsIn(cycle)){
+    if(r.exclude || r.type !== 'expense') continue;
+    if(b.excludeRent && isRentRecord(r)){ rent += r.amount; continue; }
+    spent += r.amount;
+  }
+  spent = Math.round(spent * 100) / 100;
+  rent = Math.round(rent * 100) / 100;
+  // 按天数折算整月：(不含房租的支出 ÷ 已过天数) × 本周期总天数
+  const DAY = 86400000;
+  const totalDays = Math.max(1, Math.round((cycle.end - cycle.start) / DAY));
+  const now = new Date();
+  const t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  let elapsed;
+  if(t0 >= cycle.end) elapsed = totalDays;
+  else if(t0 < cycle.start) elapsed = 1;
+  else elapsed = Math.floor((t0 - cycle.start) / DAY) + 1;
+  elapsed = Math.min(totalDays, Math.max(1, elapsed));
+  const projected = Math.round(spent / elapsed * totalDays * 100) / 100;
+  const left = Math.round((b.amount - projected) * 100) / 100;
+  return {
+    amount: b.amount, spent, rent, projected, left,
+    totalDays, elapsed, full: elapsed >= totalDays, excludeRent: b.excludeRent,
+    pct: b.amount > 0 ? projected / b.amount * 100 : 0,
+    over: b.amount > 0 && projected > b.amount
+  };
+}
+function renderBudget(){
+  const box = document.getElementById('budgetBox');
+  if(!box) return;
+  const b = budgetOf(currentCycle());
+  if(!(b.amount > 0)){
+    box.innerHTML = '<div class="b-empty"><span>还没有设置每周期预算</span>' +
+      '<button type="button" id="budgetEditBtn">去设置 ›</button></div>';
+    box.querySelector('#budgetEditBtn').onclick = openBudgetEditor;
+    return;
+  }
+  const barW = Math.min(100, Math.max(0, b.pct));
+  const title = b.excludeRent ? '本周期预算（不含房租）' : '本周期预算';
+  const usedLabel = b.full ? '已用' : '折算整月';
+  const restTxt = b.over
+    ? '<span class="b-over">' + (b.full ? '已超支' : '预计超支') + ' ¥' + money(Math.abs(b.left)) + '</span>'
+    : '剩余 ¥' + money(b.left);
+  box.innerHTML =
+    '<div class="b-head"><span>' + title + '</span>' +
+      '<button type="button" class="b-edit" id="budgetEditBtn">修改</button></div>' +
+    '<div class="b-nums tnum"><span>' + usedLabel + ' <b>¥' + money(b.projected) + '</b> / 预算 ¥' + money(b.amount) + '</span>' +
+      '<span>' + restTxt + '</span></div>' +
+    '<div class="btrack"><div class="bfill' + (b.over ? ' over' : '') + '" style="width:' + barW.toFixed(2) + '%"></div></div>' +
+    '<div class="b-foot tnum"><span>实际已花 ¥' + money(b.spent) + ' · 已过 ' + b.elapsed + '/' + b.totalDays + ' 天</span>' +
+      (b.excludeRent && b.rent > 0 ? '<span>房租 ¥' + money(b.rent) + ' 未计入</span>' : '') +
+    '</div>';
+  box.querySelector('#budgetEditBtn').onclick = openBudgetEditor;
+}
+function openBudgetEditor(){
+  const b = normBudget(data.budget);
+  const html =
+    '<div class="bform">' +
+      '<div class="bfl">每个周期的支出预算（元）</div>' +
+      '<div class="bfin"><span>¥</span><input type="number" id="budgetAmt" inputmode="decimal" step="0.01" min="0" placeholder="例如 3000" value="' + (b.amount > 0 ? b.amount : '') + '"></div>' +
+      '<label class="bfrow"><span>房租不计入预算</span><input type="checkbox" class="switch" id="budgetRent"' + (b.excludeRent ? ' checked' : '') + '></label>' +
+      '<div class="bfhint">分类为「居住」，或者备注里写了「房租」「租金」的支出算作房租。账本上显示的是「(不含房租的支出 ÷ 已过天数) × 本周期总天数」折算出的整月金额，再和预算比较；被排除统计的记录也不计入。预算按记账周期计算，每个周期通用。</div>' +
+      '<div class="bfbtns"><button type="button" class="btn" id="budgetClear">清除预算</button>' +
+      '<button type="button" class="btn primary" id="budgetSave">保存</button></div>' +
+    '</div>';
+  openUtil('预算设置', html, ()=>{
+    document.getElementById('budgetSave').onclick = ()=>{
+      const raw = document.getElementById('budgetAmt').value.trim();
+      const v = parseFloat(raw);
+      if(!raw || !isFinite(v) || !(v > 0)){ toast('请输入大于 0 的预算金额'); return; }
+      if(v > 99999999){ toast('预算金额太大了'); return; }
+      data.budget = {
+        amount: Math.round(v * 100) / 100,
+        excludeRent: document.getElementById('budgetRent').checked
+      };
+      save(); closeUtil(); renderAll(); renderSettings();
+      toast('预算已设为 ¥' + money(data.budget.amount) + (data.budget.excludeRent ? '（不含房租）' : ''));
+    };
+    document.getElementById('budgetClear').onclick = ()=>{
+      data.budget = {
+        amount: 0,
+        excludeRent: document.getElementById('budgetRent').checked
+      };
+      save(); closeUtil(); renderAll(); renderSettings();
+      toast('已清除预算');
+    };
+  });
+}
+
 /* ============ 渲染：统计 ============ */
 let statType = 'expense';
 
 function renderStats(){
   const c = currentCycle();
-  const rs = recordsIn(c).filter(r => r.type === statType);
+  const rs = recordsIn(c).filter(r => !r.exclude && r.type === statType);
 
   // 分类占比
   const agg = {};
@@ -717,7 +920,7 @@ function renderStats(){
   for(let i = N-1; i >= 0; i--){
     const cy = cycleAt(cycleOffset - i);
     const sum = data.records
-      .filter(r => r.type === statType && r.date >= cy.startStr && r.date < cy.endStr)
+      .filter(r => !r.exclude && r.type === statType && r.date >= cy.startStr && r.date < cy.endStr)
       .reduce((s,r)=> s + r.amount, 0);
     cols.push({label: cy.shortLabel, v: sum, cur: i === 0});
     if(sum > tmax) tmax = sum;
@@ -757,6 +960,9 @@ function renderSettings(){
   renderChips('expense');
   renderChips('income');
   document.getElementById('statCount').textContent = data.records.length + ' 笔';
+  const bs = normBudget(data.budget);
+  document.getElementById('budgetSetVal').textContent = bs.amount > 0 ? '¥' + money(bs.amount) : '未设置';
+  document.getElementById('budgetRentChk').checked = bs.excludeRent;
 }
 
 function renderChips(type){
@@ -825,6 +1031,16 @@ function closeEntry(){
 }
 
 function syncEntryUI(){
+  // 排除统计按钮：只在编辑已有记录时出现
+  const exWrap = document.getElementById('entryExcludeWrap');
+  if(entry && entry.id){
+    const rec = data.records.find(x => x.id === entry.id);
+    exWrap.style.display = 'block';
+    document.getElementById('entryExcludeBtn').textContent =
+      (rec && rec.exclude) ? '恢复计入统计（当前已排除）' : '排除这笔，不计入统计';
+  }else{
+    exWrap.style.display = 'none';
+  }
   // 类型
   document.querySelectorAll('#typeSwitch button').forEach(b=>{
     b.classList.toggle('active', b.dataset.type === entry.type);
@@ -1022,6 +1238,7 @@ function doImport(){
       if(!confirm('确认用这份备份覆盖当前数据？\n备份里有 ' + d.records.length + ' 笔记录。')) return;
       data = d;
       if(!data.settings) data.settings = {startDay:1};
+      data.budget = normBudget(data.budget);
       if(!data.categories) data.categories = structuredClone(DEFAULT_DATA.categories);
       save(); closeUtil(); cycleOffset = 0; renderAll(); renderSettings();
       toast('已恢复 ' + data.records.length + ' 笔记录');
@@ -1033,6 +1250,8 @@ function doImport(){
 function renderAll(){
   renderCycleBar();
   renderLedger();
+  renderBudget();
+  renderExcludeBars();
   renderStats();
   document.getElementById('statCount').textContent = data.records.length + ' 笔';
 }
@@ -1058,6 +1277,14 @@ document.querySelectorAll('nav button').forEach(b=>{
 document.getElementById('fab').onclick = ()=> openEntry(null);
 document.getElementById('entryCancel').onclick = closeEntry;
 document.getElementById('entryDelete').onclick = deleteEntry;
+document.getElementById('entryExcludeBtn').onclick = ()=>{
+  if(!entry || !entry.id) return;
+  const r = data.records.find(x => x.id === entry.id);
+  if(!r) return;
+  if(r.exclude){ delete r.exclude; toast('已恢复计入统计'); }
+  else { r.exclude = true; toast('已排除，不计入统计'); }
+  save(); closeEntry(); renderAll(); renderSettings();
+};
 document.getElementById('mask').onclick = ()=>{ closeEntry(); closeUtil(); };
 document.getElementById('utilCancel').onclick = closeUtil;
 
@@ -1086,6 +1313,14 @@ document.getElementById('startDaySel').addEventListener('change', (ev)=>{
   data.settings.startDay = +ev.target.value;
   save(); cycleOffset = 0; renderAll(); renderSettings();
   toast('周期已改为每月 ' + data.settings.startDay + ' 号开始');
+});
+
+document.getElementById('btnBudget').onclick = openBudgetEditor;
+document.getElementById('budgetRentChk').addEventListener('change', (ev)=>{
+  const b = normBudget(data.budget);
+  data.budget = { amount: b.amount, excludeRent: ev.target.checked };
+  save(); renderAll(); renderSettings();
+  toast(ev.target.checked ? '房租已设为不计入预算' : '房租已计入预算');
 });
 
 document.getElementById('btnExportJson').onclick = doExportJson;
