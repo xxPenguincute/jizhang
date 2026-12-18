@@ -371,7 +371,7 @@ textarea.json{
         <div class="item" id="btnExportCsv"><div class="ik">导出 Excel 可打开的表格</div><div class="chev">›</div></div>
         <div class="item" id="btnImport"><div class="ik">从备份恢复</div><div class="chev">›</div></div>
       </div>
-      <div class="hint">数据只存在这台手机里，不会上传到任何地方。建议每个月导出一次备份，存到微信收藏或邮箱——万一换手机或清了浏览器数据，账还能找回来。</div>
+      <div class="hint">数据只存在这台手机里，不会上传到任何地方。打开 App 时只会从本网站读取一份公开的「代记清单」，把新记录合并进来。建议每个月导出一次备份，存到微信收藏或邮箱——万一换手机或清了浏览器数据，账还能找回来。</div>
 
       <div class="sechead">其他</div>
       <div class="list">
@@ -489,6 +489,47 @@ function save(){
     toast('保存失败：手机存储空间可能已满');
     console.error(e);
   }
+}
+
+/* ============ 代记清单（inbox.json） ============ */
+// 只读本网站根目录的公开清单，把新记录按 id 合并进本机。
+// 只请求同源静态文件，不上传本机任何数据，也不向第三方发请求。
+const INBOX_URL = './inbox.json';
+function isValidInboxRecord(r){
+  return !!r && typeof r === 'object' &&
+    typeof r.id === 'string' && r.id.length > 0 && r.id.length <= 64 &&
+    (r.type === 'expense' || r.type === 'income') &&
+    typeof r.amount === 'number' && isFinite(r.amount) && r.amount > 0 &&
+    typeof r.category === 'string' && r.category.length > 0 && r.category.length <= 20 &&
+    typeof r.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.date);
+}
+function mergeInboxRecords(list){
+  if(!Array.isArray(list)) return 0;
+  const seen = new Set(data.records.map(r => r.id));
+  let added = 0;
+  for(const r of list){
+    if(!isValidInboxRecord(r) || seen.has(r.id)) continue;
+    seen.add(r.id);
+    data.records.push({
+      id: r.id, type: r.type,
+      amount: Math.round(r.amount * 100) / 100,
+      category: r.category, date: r.date,
+      note: typeof r.note === 'string' ? r.note.slice(0, 200) : '',
+      createdAt: (typeof r.createdAt === 'number' && isFinite(r.createdAt)) ? r.createdAt : Date.now()
+    });
+    added++;
+  }
+  if(added > 0){ save(); renderAll(); renderSettings(); }
+  return added;
+}
+async function syncInbox(){
+  try{
+    const resp = await fetch(INBOX_URL, {cache:'no-store'});
+    if(!resp.ok) return;
+    const d = await resp.json();
+    const n = mergeInboxRecords(d && d.records);
+    if(n > 0) toast('已同步 ' + n + ' 笔代记');
+  }catch(e){ /* 离线或本地打开时静默跳过 */ }
 }
 
 /* ============ 日期 / 周期 ============ */
@@ -1071,6 +1112,7 @@ if('serviceWorker' in navigator && location.protocol === 'https:'){
 }
 renderAll();
 renderSettings();
+syncInbox();
 </script>
 </body>
 </html>
