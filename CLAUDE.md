@@ -30,7 +30,7 @@
 ├── sw.js           ← Service Worker，离线缓存
 ├── inbox.json      ← 代记清单：AI 代记的新记录放这里，App 打开时合并进本机
 ├── ledger-<设备id>.json ← 云同步（可选）：每台设备各写各的整机快照，App 打开时按 id 合并
-├── icon-180.png    ← iOS 主屏幕图标（必须不透明、不自带圆角，iOS 自己切）
+├── icon-180.png    ← iOS 主屏幕图标（像素风草地 + 绿皮账本 + 金 ¥ + 红书签；必须不透明、不自带圆角，iOS 自己切）
 ├── icon-192.png
 ├── icon-512.png
 ├── tests/
@@ -50,6 +50,22 @@
 3. **不硬编码可配置参数。** 周期起始日、分类、金额上限这类东西如果要改默认值或加限制，先问用户他的真实使用情况。这是用户全局 CLAUDE.md 里的规矩。
 4. **`git commit` / `git push` 必须用户明确开口才能做。** 改完文件就停下，把改动讲给他听。这条是铁律，「看起来做完了」不是授权。
 5. **改动 `localStorage` 数据结构必须写迁移。** 见第 5 节。用户的账就这一份，弄丢了找不回来。
+
+## 3.5 视觉主题（星露谷风，2026-12-19 用户指定）
+
+界面是「星露谷 / 像素农场」配色（**v3，2026-12-19 晚用户反馈后的最终版**）：草地像素点阵底、羊皮纸面板（圆角 + 柔和阴影、**没有任何棕色描边/木牌/木纹**）、绿色强调按钮、像素条纹进度条、浅色圆角键帽键盘、金色圆形悬浮加号（`.fab`）。
+
+**用户明确否掉过的，别改回去**：
+- 顶栏 / 底栏木牌 → 现在是纯 `--surface` 底、无边框（2026-12-19 说「不要这个」）
+- 卡片 / 列表 / 按钮 / 弹层标题栏的棕色描边、木纹、左侧金条 → 全去掉（说「不要边框的棕色线」）；弹层标题栏也是简洁羊皮纸底 + 1px `--sep` 浅分隔线
+- 绿色方块木框 FAB → 现在是 54px 金色圆形按钮 + 深棕「+」（说「加号不好看」）
+
+- **纯 CSS 实现**，没有图片、外链字体或任何新请求；不要为了效果引 CDN 字体 / 图标。
+- 颜色全部走 `index.html` 顶部的 CSS 变量（`:root` 浅色 / `@media (prefers-color-scheme: dark)` 与 `:root[data-theme="dark"]` 深色，**三处要同步改**）：`--bg`/`--bg-dot` 草地、`--surface`/`--surface-2` 羊皮纸与凹槽、`--sep` 淡分隔线、`--go-bg`/`--go-ink` 主按钮与选中态、`--accent` 文字强调、`--key-bg`/`--key-active` 键盘、`--switch-off` 开关底、`--card-shadow` 卡片柔和投影、`--series-1`/`--series-1-soft` 图表、`--expense`/`--income` 金额、`--hint-bg` 提示块底。
+- 风格规则：圆角 10–16px、**不用 `border` 描边**（只在输入区/标题下用 1.5px dashed `--sep` 淡分隔线）、阴影柔和（不要硬偏移黑边）、强调用绿色 `--go-bg`、超支 / 危险用 `--expense`；直接叠在草地上的文字（`.dayhead` / `.sechead` / `.empty`）用奶油白 `#fffbe8` + 柔和文字阴影。
+- `manifest.json` 的 `background_color`（草地绿 `#6fa64a`）与 `theme_color`（木色 `#8a5a2b`）跟随主题；主屏幕图标 `icon-*.png` 已是像素风（2026-12-19 晚二版）：48×48 网格的草地 + 绿色硬皮账本（书脊/书页/金色 ¥ 带深棕描边/红色书签带）+ 小白花和草簇，iOS/Android 通用，满幅铺底方便 maskable 裁切；用离线 Python 脚本按目标尺寸整数映射生成（仓库里不放脚本、无构建步骤），换图标直接覆盖同名 PNG，并把 `sw.js` 的 `CACHE` 加一版。
+- **界面内图标也是像素格**（2026-12-19 晚）：分类 / 底部导航 / 空状态的 emoji 用 `PX_ICONS`（12×12 字符网格，键为去掉 `\uFE0F` 的 emoji）+ `PX_COLORS` 生成内联 SVG，`pxIcon(e)` 输出（未收录的 emoji 原样回退显示，用户在「添加分类」里自己填的新 emoji 不会坏）。**data 里分类仍存 emoji 不改结构**；新增渲染点用 `pxIcon(emojiOf(...))` / `pxIcon(c.e)`，不要直接拼 `esc(e)`。SVG 带 `shape-rendering="crispEdges"`、不引图片/外部请求；`.sechead::before` 的像素小星用 CSS 内联 data-URI SVG（唯一一处内联背景图）。
+- 改 UI 后按第 6 节跑测试并看 `/tmp/jz-build/` 的截图（浅色 + 深色都看）。
 
 ## 4. 核心逻辑：记账周期（最容易出错的地方）
 
@@ -167,7 +183,7 @@ node tests/test-cycle.js
 - **触发**：`save()` 末尾 `scheduleCloudPush()`（防抖 1.2s → `requestCloudSync(false)`，同步中的再次请求置 `cloudAgain` 排下一轮）；启动时先 `syncInbox()` 再 `requestCloudSync(false)`（仅当有 token）；`visibilitychange` 回到可见时也会拉一次；设置页「立即同步」= `requestCloudSync(true)`（带 toast）。**未配置 token 时一个 GitHub 请求都不发**（测试覆盖）。
 - **各修改点都必须更新对应 `updatedAt`**：`commitEntry`（新建与修改）、删除看 `deleteEntry`、排除/恢复（`entryExcludeBtn`、`clearExcludedInCycle`）、周期起始日、预算保存/清除/房租开关、分类增删。`doImport` 恢复备份会把 settings/budget/categories/所有 record 的 `updatedAt` 抬到当前时间（视为最新，避免被旧远端覆盖）。
 - **状态提示**：`renderCloudSync()` 画设置页 `#cloudBox`（状态、token 输入、保存并同步/立即同步/断开）；`cloudStateText()` 优先级：未开启 → 同步中 → 同步失败：原因 → 上次同步 hh:mm。`onCloudSaveToken()` 里校验用 `ghRequest(..., raw)` 传候选 token（**不能**用 `sync.token`，此时还是空）；`onCloudDisconnect()` 只清本机 `jz_sync_v1`，不删仓库文件。
-- **`sw.js`**：只缓存同源 GET 请求（`origin !== self.location.origin` 直接 return），CACHE 名 `jizhang-v2`；GitHub API 请求不进 Service Worker 缓存。
+- **`sw.js`**：只缓存同源 GET 请求（`origin !== self.location.origin` 直接 return），CACHE 名 `jizhang-v4`（2026-12-19 换像素主题 v2→v3、再换账本图标 v3→v4）；GitHub API 请求不进 Service Worker 缓存。
 - 测试：`node tests/test-cloud.mjs`（自带 8794 端口、假 GitHub Contents API + fetch 改写 + 同一浏览器换 localStorage 模拟两台设备）。
 
 ## 6. 怎么测试

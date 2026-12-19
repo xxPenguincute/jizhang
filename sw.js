@@ -1,5 +1,5 @@
 // 离线缓存：没网也能打开记账
-const CACHE = 'jizhang-v2';
+const CACHE = 'jizhang-v4';
 const FILES = [
   './',
   './index.html',
