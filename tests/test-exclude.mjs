@@ -134,6 +134,7 @@ async function main() {
     const r3hasNote = await evalJS(`!!document.querySelector('.row[data-id="r3"] .note')`);
     check(r3cat === '餐饮' && !r3hasNote, '没备注：主标题直接用分类「餐饮」，且没有第二行');
     check((await text('#sumIncome')).trim() === '18,600.00', '收入合计 18,600.00');
+    check((await text('#sumBalance')).trim() === '14,129.50', `初始结余 14,129.50（实际 ${(await text('#sumBalance')).trim()}）`);
     check(!(await shown('#ledgerExclBar')), '未排除时没有排除提示条');
 
     console.log('【2】打开房租 → 排除这笔（不计入统计）');
@@ -145,12 +146,13 @@ async function main() {
     await sleep(450);
     check((await text('#sumExpense')).trim() === '50.50', `排除房租后支出合计变为 50.50（实际 ${(await text('#sumExpense')).trim()}）`);
     check((await text('#sumIncome')).trim() === '18,600.00', '收入合计不受影响');
+    check((await text('#sumBalance')).trim() === '14,129.50', `结余仍按全部记录算（含已排除），保持 14,129.50（实际 ${(await text('#sumBalance')).trim()}）`);
     check((await text('.dayhead')).includes('支出 50.50'), `当天小计同步变成 50.50（实际：${(await text('.dayhead')).trim()}）`);
     check(await evalJS(`document.querySelector('.row[data-id="r1"]').classList.contains('excl')`), '房租那一行变淡划掉（excl 样式）');
     check((await text('.row[data-id="r1"] .note')).includes('已排除'), '该行标注「已排除，不计入统计」');
     check(await shown('#ledgerExclBar'), '账本页出现排除提示条');
     const barTxt = (await text('#ledgerExclBar')).replace(/\s+/g, '');
-    check(barTxt.includes('已排除1笔') && barTxt.includes('4,420.00'), `提示条内容正确（实际：${barTxt}）`);
+    check(barTxt.includes('已排除1笔') && barTxt.includes('4,420.00') && barTxt.includes('结余按全部记录算'), `提示条内容正确（实际：${barTxt}）`);
     check((await record('r1')).exclude === true, '排除状态已保存到 localStorage');
     check((await text('#toast')).includes('已排除'), '有 toast 提示');
 
@@ -176,6 +178,7 @@ async function main() {
     await evalJS(`document.querySelector('#statsExclBar button').click()`);
     await sleep(450);
     check((await text('#sumExpense')).trim() === '4,470.50', '恢复后支出合计回到 4,470.50');
+    check((await text('#sumBalance')).trim() === '14,129.50', '恢复后结余仍是 14,129.50');
     check(!(await shown('#ledgerExclBar')), '提示条消失');
     check(!(await record('r1')).exclude, '记录上的 exclude 标记已清除');
     check(!(await evalJS(`document.querySelector('.row[data-id="r1"]').classList.contains('excl')`)), '房租行恢复为正常样式');

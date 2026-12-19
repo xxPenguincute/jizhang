@@ -1382,14 +1382,16 @@ function renderCycleBar(){
 function renderLedger(){
   const c = currentCycle();
   const rs = recordsIn(c);
-  let exp = 0, inc = 0;
+  let exp = 0, inc = 0, allExp = 0, allInc = 0;
   for(const r of rs){
-    if(r.exclude) continue;                 // 被排除的记录不计入合计
+    if(r.type === 'expense') allExp += r.amount; else allInc += r.amount;
+    if(r.exclude) continue;                 // 被排除的记录不计入支出/收入合计（但结余仍按全部记录算）
     if(r.type === 'expense') exp += r.amount; else inc += r.amount;
   }
   document.getElementById('sumExpense').textContent = money(exp);
   document.getElementById('sumIncome').textContent = money(inc);
-  const bal = inc - exp;
+  // 结余始终包含全部记录（含已排除），反映本周期真实剩余
+  const bal = Math.round((allInc - allExp) * 100) / 100;
   const bEl = document.getElementById('sumBalance');
   bEl.textContent = (bal >= 0 ? '' : '-') + money(Math.abs(bal));
   bEl.className = 'v tnum ' + (bal >= 0 ? 'c-inc' : 'c-exp');
@@ -1456,7 +1458,7 @@ function renderExcludeBars(){
   const sum = ex.reduce((s, r) => s + r.amount, 0);
   bars.forEach(b => {
     b.style.display = 'flex';
-    b.innerHTML = '<div class="grow">已排除 <b>' + ex.length + ' 笔</b>（¥' + money(sum) + '），不计入合计与统计</div>' +
+    b.innerHTML = '<div class="grow">已排除 <b>' + ex.length + ' 笔</b>（¥' + money(sum) + '），不计入合计与统计（结余按全部记录算）</div>' +
                   '<button type="button">恢复全部</button>';
     b.querySelector('button').onclick = clearExcludedInCycle;
   });
