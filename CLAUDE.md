@@ -29,6 +29,7 @@
 ├── manifest.json   ← PWA 配置（图标、名称、独立窗口模式）
 ├── sw.js           ← Service Worker，离线缓存
 ├── inbox.json      ← 代记清单：AI 代记的新记录放这里，App 打开时合并进本机
+├── ledger-<设备id>.json ← 云同步（可选）：每台设备各写各的整机快照，App 打开时按 id 合并
 ├── icon-180.png    ← iOS 主屏幕图标（必须不透明、不自带圆角，iOS 自己切）
 ├── icon-192.png
 ├── icon-512.png
@@ -37,6 +38,7 @@
 │   ├── test-inbox.mjs  ← 同上（Node + 本机 Chrome headless，零依赖）
 │   ├── test-exclude.mjs ← 「备注作主标题 + 排除某笔看其余」端到端测试
 │   ├── test-budget.mjs  ← 「每周期预算（房租不计入）」端到端测试
+│   ├── test-cloud.mjs   ← 「云同步（GitHub 直写）」端到端测试（假 GitHub API）
 │   └── screenshot.py   ← Playwright 端到端测试 + 截图
 └── CLAUDE.md / README.md
 ```
@@ -44,7 +46,7 @@
 ## 3. 红线（改之前先看这里）
 
 1. **不引入任何框架、构建工具、npm 依赖。** 保持「一个 html 文件双击就能跑」。这是刻意的选择：用户不懂也不想装 Node/构建环境，上阿里云只要传静态文件。要加功能就在 `index.html` 里加。
-2. **数据绝不外传。** 全部存在 `localStorage`，没有任何上传。这是对用户的承诺，写在设置页上了。**唯一允许的请求**是 `syncInbox()` 读取同源静态文件 `./inbox.json`（用户 2026-12-19 明确同意的「GitHub 免费版代记」方案）。不要加埋点、CDN 引用、外部字体、统计脚本、第三方或自建后端请求——引了 CDN 就等于把访问记录送出去了。
+2. **数据默认只存本地。** 全部存在 `localStorage`，默认没有任何上传。这是对用户的承诺，写在设置页上了。**允许的两个请求**：① `syncInbox()` 读取同源静态文件 `./inbox.json`（「GitHub 免费版代记」）；② 用户**主动开启**「云同步（GitHub）」后，用本机保存的细粒度 token 调 `api.github.com` 读写仓库里自己的 `ledger-<设备id>.json`（用户 2026-12-19 明确同意的 A 方案，明细会写进公开仓库、token 存本机浏览器，已告知）。除此之外不要加埋点、CDN 引用、外部字体、统计脚本、第三方或自建后端请求——引了 CDN 就等于把访问记录送出去了。
 3. **不硬编码可配置参数。** 周期起始日、分类、金额上限这类东西如果要改默认值或加限制，先问用户他的真实使用情况。这是用户全局 CLAUDE.md 里的规矩。
 4. **`git commit` / `git push` 必须用户明确开口才能做。** 改完文件就停下，把改动讲给他听。这条是铁律，「看起来做完了」不是授权。
 5. **改动 `localStorage` 数据结构必须写迁移。** 见第 5 节。用户的账就这一份，弄丢了找不回来。
@@ -84,14 +86,16 @@ node tests/test-cycle.js
 ```js
 {
   version: 1,
-  settings: { startDay: 1 },          // 周期起始日，1-31
+  settings: { startDay: 1, updatedAt: 0 },   // 周期起始日 1-31；updatedAt 云同步用：谁改得更晚取谁，旧数据缺省按 0
   budget: {                           // 每周期支出预算（可选字段，旧数据/旧备份缺省时按未设置处理）
     amount: 3000,                     // 0 或缺失 = 未设置；正数，两位小数
-    excludeRent: true                 // true = 房租不计入预算（默认）；false = 房租也计入
+    excludeRent: true,                // true = 房租不计入预算（默认）；false = 房租也计入
+    updatedAt: 0                      // 云同步用，旧数据缺省按 0
   },
   categories: {
     expense: [{ n: '餐饮', e: '🍚' }],  // n=名字, e=emoji 图标
-    income:  [{ n: '工资', e: '💰' }]
+    income:  [{ n: '工资', e: '💰' }],
+    updatedAt: 0                      // 云同步用
   },
   records: [{
     id: 'lx8k2m3a9f',      // uid() 生成
@@ -101,8 +105,11 @@ node tests/test-cycle.js
     date: '2026-12-18',     // YYYY-MM-DD，本地时区
     note: '公司楼下牛肉面',
     createdAt: 1766000000000,
+    updatedAt: 1766000000000, // 可选：云同步冲突判断用（缺省按 0；recTime() 取 max(updatedAt, createdAt)）
     exclude: true           // 可选：true = 用户手动「排除统计」，不计入任何合计/占比/趋势；没有该字段即正常计入
-  }]
+  }],
+  deleted: { 'lx8k2m3a9f': 1766000000000 },  // 可选：删除墓碑 {记录id: 删除时间ms}，云同步用
+  clearedAt: 0                               // 可选：「清空全部数据」时间戳，云同步合并时早于它的记录不再回来
 }
 ```
 
@@ -142,6 +149,26 @@ node tests/test-cycle.js
 - 写完后记得 `git push`（Pages 更新后手机打开 App 才拿得到）。`inbox.json` 在公开仓库里，用户已知情同意。
 - 改合并逻辑后跑 `python3 tests/test-inbox.mjs`（实际用 `node tests/test-inbox.mjs`）。
 
+## 5.6 云同步（GitHub 直写，可选 — 用户 2026-12-19 选定的 A 方案）
+
+用户要「手机/电脑上自己记的账和改的设置也能同步、各端互见」。方案：**每台设备只写自己的清单文件** `ledger-<设备id>.json`（放在仓库根），打开或改完时把所有 `ledger-*.json` 合并进来。`inbox.json` 仍只由 AI 写；各设备写的清单自己独占，不会互相覆盖。
+
+- **token**：用户自己去 GitHub 生成 Fine-grained PAT（只选 `xxPenguincute/jizhang`、`Contents: Read and write`、设到期），在设置页「云同步（GitHub）」里粘贴。**token 只存在该浏览器的 `localStorage` 键 `jz_sync_v1`**，不写进 `jz_data_v1`、不回显、不进仓库。保存前先 `GET /repos/xxPenguincute/jizhang` 校验 `permissions.push`。
+- **`jz_sync_v1`**：`{token, deviceId（6位小写hex，随机生成，校验 /^[a-z0-9]{4,12}$/）, deviceName（UA 判断：手机/电脑）, lastSyncAt, ownSha（自己清单的最新 blob sha，用来省一次 GET、也用来发现 409 冲突）, seen:{文件名: sha}（已拉取过的别人清单 sha，避免重复下载）}`。
+- **清单格式**：`{version:1, deviceId, deviceName, updatedAt, data:{ version, settings, budget, categories, records, deleted, clearedAt }}`。`buildCloudSnapshot()` 生成。
+- **写入**：`cloudPush()` 用 GitHub Contents API：无 `ownSha` 先 GET 拿 sha（404 表示第一次）；PUT `{message, content(base64, UTF-8 安全: b64enc/b64dec), branch:'main', sha?}`；遇到 409/404/422 清掉 `ownSha` 重试，最多 3 次。
+- **读取**：`cloudPull()` GET `contents/?ref=main` 列目录 → 过滤 `/^ledger-[a-z0-9]+\.json$/` 且不是自己的、sha 未变则跳过 → GET 文件 → `b64dec` → JSON.parse → `mergeCloudSnapshot()`。任何单文件损坏只跳过那一个。
+- **合并规则（`mergeCloudSnapshot`，都在本机 data 上原地合并）**：
+  - 记录按 `id`：本地没有→加入；两边都有→`recTime()`（`max(updatedAt, createdAt)`）更大的一方胜出，整条替换（所以 exclude 也会跟着被替换/清除）。
+  - 删除：`deleted[id]` 墓碑取最大时间；`clearedAt` 取最大。「清空全部」会给每条现有记录写墓碑并抬高 `clearedAt`。`recTime <= max(墓碑, clearedAt)` 的记录视为已删（本地已有的会被移掉，远端来的不再加入）；**晚于**墓碑/清空线的记录（之后新记或又改过的）才生效。
+  - `settings` / `budget` / `categories`：按各自的 `updatedAt` 取更大的一方，字段校验在 `normBudget` / `normCategories`。记录须通过 `normRecord`（字段/长度/日期/金额校验，非法丢弃）。
+  - 合并有变化时 `save(true)`（silent，不触发上传）并 `renderAll(); renderSettings();`；随后 `doCloudSync` 会接着 `cloudPush()`，把合并结果（含墓碑）写回自己的清单，让别的设备也能收敛。
+- **触发**：`save()` 末尾 `scheduleCloudPush()`（防抖 1.2s → `requestCloudSync(false)`，同步中的再次请求置 `cloudAgain` 排下一轮）；启动时先 `syncInbox()` 再 `requestCloudSync(false)`（仅当有 token）；`visibilitychange` 回到可见时也会拉一次；设置页「立即同步」= `requestCloudSync(true)`（带 toast）。**未配置 token 时一个 GitHub 请求都不发**（测试覆盖）。
+- **各修改点都必须更新对应 `updatedAt`**：`commitEntry`（新建与修改）、删除看 `deleteEntry`、排除/恢复（`entryExcludeBtn`、`clearExcludedInCycle`）、周期起始日、预算保存/清除/房租开关、分类增删。`doImport` 恢复备份会把 settings/budget/categories/所有 record 的 `updatedAt` 抬到当前时间（视为最新，避免被旧远端覆盖）。
+- **状态提示**：`renderCloudSync()` 画设置页 `#cloudBox`（状态、token 输入、保存并同步/立即同步/断开）；`cloudStateText()` 优先级：未开启 → 同步中 → 同步失败：原因 → 上次同步 hh:mm。`onCloudSaveToken()` 里校验用 `ghRequest(..., raw)` 传候选 token（**不能**用 `sync.token`，此时还是空）；`onCloudDisconnect()` 只清本机 `jz_sync_v1`，不删仓库文件。
+- **`sw.js`**：只缓存同源 GET 请求（`origin !== self.location.origin` 直接 return），CACHE 名 `jizhang-v2`；GitHub API 请求不进 Service Worker 缓存。
+- 测试：`node tests/test-cloud.mjs`（自带 8794 端口、假 GitHub Contents API + fetch 改写 + 同一浏览器换 localStorage 模拟两台设备）。
+
 ## 6. 怎么测试
 
 ```bash
@@ -163,6 +190,9 @@ node tests/test-exclude.mjs
 
 # 6. 预算测试（自带 8793 端口；会往 /tmp/jz-build/ 写截图）
 node tests/test-budget.mjs
+
+# 7. 云同步测试（自带 8794 端口 + 假 GitHub API；会写 /tmp/jz-build/cloud-settings.png）
+node tests/test-cloud.mjs
 ```
 
 `screenshot.py` 会往 localStorage 灌一批假数据，然后走完「看账本 → 看统计 → 改周期 → 记一笔 → 保存」的流程，顺便出浅色/深色两套截图。**改了 UI 就跑一遍看截图**，布局问题（元素重叠、溢出、空格子）只有看图才能发现，验证器和单元测试抓不到。

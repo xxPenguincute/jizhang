@@ -254,6 +254,17 @@ select.inline{
 .bform .bfbtns{display:flex;gap:8px;padding-bottom:8px;}
 .bform .bfbtns .btn{padding:12px;}
 
+/* ---------- 云同步（GitHub 直写） ---------- */
+.cloud-token input{width:100%;min-width:0;background:var(--surface-2);border:none;border-radius:9px;padding:10px 12px;font-size:14px;outline:none;}
+.cloud-btns{display:flex;gap:8px;padding:12px 14px 4px;}
+.cloud-btns .btn{padding:11px;}
+.cloud-btns .btn[disabled]{opacity:.45;}
+.cloud-off{padding:6px 14px 0;}
+.cloud-off .btn{display:block;width:100%;padding:11px;color:var(--danger);}
+.cloud-hint{font-size:12px;color:var(--text-tertiary);line-height:1.65;padding:10px 14px 14px;}
+.cloud-hint b{color:var(--text-secondary);font-weight:500;}
+.cloud-err{color:var(--danger)!important;}
+
 /* ---------- 弹层 ---------- */
 .mask{
   position:fixed;inset:0;background:rgba(0,0,0,.42);z-index:50;
@@ -421,20 +432,23 @@ textarea.json{
       <div class="list"><div class="chips" id="chipsIncome"></div></div>
       <div class="hint">删除分类不会删掉已经记过的账，那些记录会保留原来的分类名。</div>
 
+      <div class="sechead">云同步（GitHub）</div>
+      <div class="list" id="cloudBox"></div>
+
       <div class="sechead">数据备份</div>
       <div class="list">
         <div class="item" id="btnExportJson"><div class="ik">导出备份文件</div><div class="chev">›</div></div>
         <div class="item" id="btnExportCsv"><div class="ik">导出 Excel 可打开的表格</div><div class="chev">›</div></div>
         <div class="item" id="btnImport"><div class="ik">从备份恢复</div><div class="chev">›</div></div>
       </div>
-      <div class="hint">数据只存在这台手机里，不会上传到任何地方。打开 App 时只会从本网站读取一份公开的「代记清单」，把新记录合并进来。建议每个月导出一次备份，存到微信收藏或邮箱——万一换手机或清了浏览器数据，账还能找回来。</div>
+      <div class="hint">默认情况下数据只存在这台手机里，不会上传。打开 App 时只会从本网站读取一份公开的「代记清单」；如果开启了上面的云同步，这台设备记的账和改的设置才会写进你自己的 GitHub 仓库（公开可读）。建议每个月导出一次备份，存到微信收藏或邮箱——万一换手机或清了浏览器数据，账还能找回来。</div>
 
       <div class="sechead">其他</div>
       <div class="list">
         <div class="item plain"><div class="ik">已记录</div><div class="iv" id="statCount">0 笔</div></div>
         <div class="item danger" id="btnClear"><div class="ik">清空全部数据</div><div class="chev">›</div></div>
       </div>
-      <div class="hint" style="text-align:center;padding-top:20px;">记账 · 数据存在本机</div>
+      <div class="hint" style="text-align:center;padding-top:20px;">记账 · 数据默认存在本机</div>
     </section>
   </main>
 
@@ -504,8 +518,8 @@ const KEY = 'jz_data_v1';
 
 const DEFAULT_DATA = {
   version: 1,
-  settings: { startDay: 1 },
-  budget: { amount: 0, excludeRent: true },   // amount=0 表示未设置
+  settings: { startDay: 1, updatedAt: 0 },   // updatedAt 给云同步判断谁改得更晚（0 = 从没改过）
+  budget: { amount: 0, excludeRent: true, updatedAt: 0 },   // amount=0 表示未设置
   categories: {
     expense: [
       {n:'餐饮',e:'🍚'},{n:'买菜',e:'🥬'},{n:'交通',e:'🚇'},{n:'购物',e:'🛍️'},{n:'居住',e:'🏠'},
@@ -515,9 +529,12 @@ const DEFAULT_DATA = {
     income: [
       {n:'工资',e:'💰'},{n:'奖金',e:'🎁'},{n:'理财',e:'📈'},{n:'兼职',e:'💼'},
       {n:'报销',e:'🧾'},{n:'红包',e:'🧧'},{n:'其他',e:'📦'}
-    ]
+    ],
+    updatedAt: 0
   },
-  records: []
+  records: [],
+  deleted: {},      // 可选：删除墓碑 {记录id: 删除时间ms}，给云同步合并用
+  clearedAt: 0      // 可选：「清空全部数据」的时间戳，云同步合并时早于它的记录不再回来
 };
 
 let data = load();
@@ -526,7 +543,8 @@ function normBudget(b){
   b = (b && typeof b === 'object') ? b : {};
   const amount = (typeof b.amount === 'number' && isFinite(b.amount) && b.amount > 0)
     ? Math.round(b.amount * 100) / 100 : 0;
-  return { amount, excludeRent: b.excludeRent !== false };
+  const updatedAt = (typeof b.updatedAt === 'number' && isFinite(b.updatedAt)) ? b.updatedAt : 0;
+  return { amount, excludeRent: b.excludeRent !== false, updatedAt };
 }
 
 function load(){
@@ -537,11 +555,15 @@ function load(){
     // 兜底，防止旧数据缺字段
     if(!d.settings) d.settings = {startDay:1};
     if(typeof d.settings.startDay !== 'number') d.settings.startDay = 1;
+    if(typeof d.settings.updatedAt !== 'number' || !isFinite(d.settings.updatedAt)) d.settings.updatedAt = 0;
     d.budget = normBudget(d.budget);
     if(!d.categories) d.categories = structuredClone(DEFAULT_DATA.categories);
     if(!Array.isArray(d.categories.expense)) d.categories.expense = structuredClone(DEFAULT_DATA.categories.expense);
     if(!Array.isArray(d.categories.income)) d.categories.income = structuredClone(DEFAULT_DATA.categories.income);
+    if(typeof d.categories.updatedAt !== 'number' || !isFinite(d.categories.updatedAt)) d.categories.updatedAt = 0;
     if(!Array.isArray(d.records)) d.records = [];
+    if(!d.deleted || typeof d.deleted !== 'object' || Array.isArray(d.deleted)) d.deleted = {};
+    if(typeof d.clearedAt !== 'number' || !isFinite(d.clearedAt)) d.clearedAt = 0;
     return d;
   }catch(e){
     console.error('读取数据失败', e);
@@ -550,13 +572,16 @@ function load(){
 }
 
 let saveTimer = null;
-function save(){
+// silent=true 时不触发云同步上传（只写本机；合并远端数据时用）
+function save(silent){
   try{
     localStorage.setItem(KEY, JSON.stringify(data));
   }catch(e){
     toast('保存失败：手机存储空间可能已满');
     console.error(e);
+    return;
   }
+  if(!silent) scheduleCloudPush();
 }
 
 /* ============ 代记清单（inbox.json） ============ */
@@ -598,6 +623,440 @@ async function syncInbox(){
     const n = mergeInboxRecords(d && d.records);
     if(n > 0) toast('已同步 ' + n + ' 笔代记');
   }catch(e){ /* 离线或本地打开时静默跳过 */ }
+}
+
+/* ============ 云同步（GitHub 直写，可选） ============ */
+// 每台设备只写自己的 ledger-<设备id>.json（整机快照：记录+分类+预算+设置），
+// 打开 App 或手动同步时把所有 ledger-*.json 按 id / 修改时间合并进来。
+// token 只存在本机浏览器的 localStorage，只用于调 api.github.com；仓库是公开的，明细可被任何人读取。
+const CLOUD = { owner: 'xxPenguincute', repo: 'jizhang', branch: 'main', api: 'https://api.github.com' };
+const SYNC_KEY = 'jz_sync_v1';
+const SYNC_FETCH_MS = 1200;
+
+function numOr0(v){ return (typeof v === 'number' && isFinite(v)) ? v : 0; }
+function newDeviceId(){
+  const a = new Uint8Array(3);
+  if(typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(a);
+  else for(let i=0;i<a.length;i++) a[i] = Math.floor(Math.random()*256);
+  return Array.from(a, b => b.toString(16).padStart(2,'0')).join('');
+}
+function defaultDeviceName(){
+  return /iPhone|iPad|iPod/i.test(navigator.userAgent || '') ? '手机' : '电脑';
+}
+let sync = loadSync();
+function loadSync(){
+  let s = null;
+  try{ s = JSON.parse(localStorage.getItem(SYNC_KEY) || 'null'); }catch(e){ s = null; }
+  if(!s || typeof s !== 'object') s = {};
+  const out = {
+    token: typeof s.token === 'string' ? s.token : '',
+    deviceId: (typeof s.deviceId === 'string' && /^[a-z0-9]{4,12}$/.test(s.deviceId)) ? s.deviceId : '',
+    deviceName: (typeof s.deviceName === 'string' && s.deviceName) ? s.deviceName.slice(0,12) : '',
+    lastSyncAt: numOr0(s.lastSyncAt),
+    ownSha: typeof s.ownSha === 'string' ? s.ownSha : '',
+    seen: (s.seen && typeof s.seen === 'object' && !Array.isArray(s.seen)) ? s.seen : {}
+  };
+  if(!out.deviceId) out.deviceId = newDeviceId();
+  if(!out.deviceName) out.deviceName = defaultDeviceName();
+  if(!s.deviceId || !s.deviceName){ try{ localStorage.setItem(SYNC_KEY, JSON.stringify(out)); }catch(e){} }
+  return out;
+}
+function saveSync(){
+  try{ localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); }catch(e){}
+}
+function ownLedgerName(){ return 'ledger-' + sync.deviceId + '.json'; }
+
+/* 文本 ↔ base64（UTF-8 安全） */
+function b64enc(str){
+  const bytes = new TextEncoder().encode(String(str));
+  let bin = '';
+  for(let i = 0; i < bytes.length; i += 0x8000){
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(bin);
+}
+function b64dec(b64){
+  const bin = atob(String(b64).replace(/\s+/g, ''));
+  const bytes = new Uint8Array(bin.length);
+  for(let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+/* 记录校验 / 归一化（合并云端数据时用） */
+function normRecord(rr){
+  if(!rr || typeof rr !== 'object') return null;
+  if(typeof rr.id !== 'string' || !rr.id || rr.id.length > 64) return null;
+  if(rr.type !== 'expense' && rr.type !== 'income') return null;
+  if(typeof rr.amount !== 'number' || !isFinite(rr.amount) || rr.amount <= 0) return null;
+  if(typeof rr.category !== 'string' || !rr.category || rr.category.length > 20) return null;
+  if(typeof rr.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(rr.date)) return null;
+  const rec = {
+    id: rr.id, type: rr.type,
+    amount: Math.round(rr.amount * 100) / 100,
+    category: rr.category, date: rr.date,
+    note: typeof rr.note === 'string' ? rr.note.slice(0, 200) : '',
+    createdAt: numOr0(rr.createdAt),
+    updatedAt: numOr0(rr.updatedAt)
+  };
+  if(rr.exclude === true) rec.exclude = true;
+  return rec;
+}
+function recTime(r){ return Math.max(numOr0(r.updatedAt), numOr0(r.createdAt)); }
+function normDeletedMap(m){
+  const out = {};
+  if(m && typeof m === 'object' && !Array.isArray(m)){
+    for(const k of Object.keys(m)){
+      const v = m[k];
+      if(typeof k === 'string' && k && k.length <= 64 && typeof v === 'number' && isFinite(v)) out[k] = v;
+    }
+  }
+  return out;
+}
+function normCategories(c){
+  if(!c || typeof c !== 'object') return null;
+  const clean = (arr)=>{
+    if(!Array.isArray(arr)) return [];
+    const out = [];
+    for(const it of arr){
+      if(!it || typeof it !== 'object') continue;
+      if(typeof it.n !== 'string' || !it.n || it.n.length > 20) continue;
+      out.push({ n: it.n, e: (typeof it.e === 'string' && it.e) ? it.e.slice(0,4) : '📦' });
+    }
+    return out;
+  };
+  const ex = clean(c.expense), inc = clean(c.income);
+  if(!ex.length || !inc.length) return null;
+  return { expense: ex, income: inc, updatedAt: numOr0(c.updatedAt) };
+}
+
+/* 把一个远端快照合并进本机 data；返回是否有变化 */
+function mergeCloudSnapshot(snap){
+  if(!snap || typeof snap !== 'object') return false;
+  const rem = snap.data;
+  if(!rem || typeof rem !== 'object') return false;
+  let changed = false;
+
+  // 清空水位线：两边取更大的
+  const clearAt = Math.max(numOr0(data.clearedAt), numOr0(rem.clearedAt));
+  if(clearAt > numOr0(data.clearedAt)){ data.clearedAt = clearAt; changed = true; }
+
+  // 删除墓碑只增不减，时间取最大
+  if(!data.deleted || typeof data.deleted !== 'object' || Array.isArray(data.deleted)) data.deleted = {};
+  const remDel = normDeletedMap(rem.deleted);
+  for(const id in remDel){
+    if(!(numOr0(data.deleted[id]) >= remDel[id])){ data.deleted[id] = remDel[id]; changed = true; }
+  }
+  const dead = (id, t) => Math.max(numOr0(data.deleted[id]), clearAt) >= t;
+
+  // 记录：按 id 合并，谁修改得更晚取谁；晚于墓碑/清空线的才算数
+  const idx = new Map();
+  for(let i = 0; i < data.records.length; i++) idx.set(data.records[i].id, i);
+  if(Array.isArray(rem.records)){
+    for(const rr of rem.records){
+      const r = normRecord(rr);
+      if(!r) continue;
+      const t = recTime(r);
+      if(t && dead(r.id, t)) continue;
+      const at = idx.get(r.id);
+      if(at === undefined){
+        data.records.push(r); idx.set(r.id, data.records.length - 1); changed = true;
+      }else if(recTime(r) > recTime(data.records[at])){
+        data.records[at] = r; changed = true;
+      }
+    }
+  }
+  const kept = [];
+  for(const r of data.records){
+    const t = recTime(r);
+    if(t && dead(r.id, t)){ changed = true; continue; }
+    kept.push(r);
+  }
+  if(kept.length !== data.records.length) data.records = kept;
+
+  // 设置 / 预算 / 分类：按最后修改时间取新的
+  const rs = rem.settings;
+  if(rs && typeof rs === 'object' && typeof rs.startDay === 'number' && rs.startDay >= 1 && rs.startDay <= 31 && Math.floor(rs.startDay) === rs.startDay){
+    if(numOr0(rs.updatedAt) > numOr0(data.settings.updatedAt)){
+      data.settings.startDay = rs.startDay;
+      data.settings.updatedAt = rs.updatedAt;
+      changed = true;
+    }
+  }
+  const rb = normBudget(rem.budget);
+  if(rb.updatedAt > numOr0(normBudget(data.budget).updatedAt)){
+    data.budget = rb; changed = true;
+  }
+  const rc = normCategories(rem.categories);
+  if(rc && rc.updatedAt > numOr0(data.categories.updatedAt)){
+    data.categories = rc; changed = true;
+  }
+  return changed;
+}
+
+function buildCloudSnapshot(){
+  const ct = normCategories(data.categories) || {expense: [], income: [], updatedAt: 0};
+  return {
+    version: 1,
+    deviceId: sync.deviceId,
+    deviceName: sync.deviceName,
+    updatedAt: Date.now(),
+    data: {
+      version: 1,
+      settings: { startDay: data.settings.startDay, updatedAt: numOr0(data.settings.updatedAt) },
+      budget: normBudget(data.budget),
+      categories: {
+        expense: ct.expense, income: ct.income,
+        updatedAt: numOr0(data.categories.updatedAt)
+      },
+      records: data.records,
+      deleted: normDeletedMap(data.deleted),
+      clearedAt: numOr0(data.clearedAt)
+    }
+  };
+}
+
+/* GitHub Contents API */
+function ghErrText(status){
+  if(status === 401) return 'token 无效或已过期';
+  if(status === 403) return '没有权限，或请求太频繁';
+  if(status === 404) return '找不到仓库或无权访问';
+  if(status === 409 || status === 422) return '写入冲突';
+  if(status >= 500) return 'GitHub 服务暂时不可用';
+  return '请求失败（' + status + '）';
+}
+async function ghRequest(method, path, body, token){
+  let resp;
+  try{
+    resp = await fetch(CLOUD.api + path, {
+      method,
+      headers: Object.assign(
+        { 'Accept': 'application/vnd.github+json', 'Authorization': 'Bearer ' + (token || sync.token) },
+        body ? { 'Content-Type': 'application/json' } : {}
+      ),
+      body: body ? JSON.stringify(body) : undefined,
+      cache: 'no-store'
+    });
+  }catch(e){ throw new Error('网络不可用'); }
+  return resp;
+}
+function ghContentsPath(){ return '/repos/' + CLOUD.owner + '/' + CLOUD.repo + '/contents/'; }
+
+async function cloudPull(){
+  const listResp = await ghRequest('GET', ghContentsPath() + '?ref=' + encodeURIComponent(CLOUD.branch));
+  if(!listResp.ok) throw new Error(ghErrText(listResp.status));
+  let list = null;
+  try{ list = await listResp.json(); }catch(e){ throw new Error('GitHub 返回内容无法解析'); }
+  if(!Array.isArray(list)) return false;
+  let mergedAny = false;
+  const own = ownLedgerName();
+  for(const ent of list){
+    if(!ent || ent.type !== 'file') continue;
+    const name = String(ent.name || '');
+    if(!/^ledger-[a-z0-9]+\.json$/.test(name) || name === own) continue;
+    const sha = String(ent.sha || '');
+    if(sha && sync.seen[name] === sha) continue;
+    const r = await ghRequest('GET', ghContentsPath() + encodeURIComponent(name) + '?ref=' + encodeURIComponent(CLOUD.branch));
+    if(r.status === 404) continue;
+    if(!r.ok) throw new Error(ghErrText(r.status));
+    let j = null;
+    try{ j = await r.json(); }catch(e){ continue; }
+    if(!j || typeof j.content !== 'string') continue;
+    let snap = null;
+    try{ snap = JSON.parse(b64dec(j.content)); }catch(e){ continue; }
+    if(mergeCloudSnapshot(snap)) mergedAny = true;
+    if(sha) sync.seen[name] = sha;
+  }
+  saveSync();
+  if(mergedAny){
+    save(true);
+    renderAll(); renderSettings();
+  }
+  return mergedAny;
+}
+
+async function cloudPush(){
+  const path = ghContentsPath() + encodeURIComponent(ownLedgerName());
+  const content = b64enc(JSON.stringify(buildCloudSnapshot()));
+  for(let attempt = 0; attempt < 3; attempt++){
+    let sha = sync.ownSha || '';
+    if(!sha){
+      const g = await ghRequest('GET', path + '?ref=' + encodeURIComponent(CLOUD.branch));
+      if(g.ok){
+        const gj = await g.json().catch(()=>null);
+        sha = (gj && typeof gj.sha === 'string') ? gj.sha : '';
+      }else if(g.status !== 404){
+        throw new Error(ghErrText(g.status));
+      }
+    }
+    const body = { message: 'sync: ' + ownLedgerName(), content, branch: CLOUD.branch };
+    if(sha) body.sha = sha;
+    const r = await ghRequest('PUT', path, body);
+    if(r.ok){
+      const rj = await r.json().catch(()=>null);
+      sync.ownSha = (rj && rj.content && typeof rj.content.sha === 'string') ? rj.content.sha : '';
+      saveSync();
+      return true;
+    }
+    if(r.status === 409 || r.status === 404 || r.status === 422){ sync.ownSha = ''; continue; }
+    throw new Error(ghErrText(r.status));
+  }
+  throw new Error('写入冲突，请稍后再点「立即同步」');
+}
+
+let cloudBusy = null;
+let cloudAgain = false;
+let cloudErr = '';
+let pushTimer = null;
+
+function scheduleCloudPush(){
+  if(!sync.token) return;
+  if(pushTimer) clearTimeout(pushTimer);
+  pushTimer = setTimeout(()=>{
+    pushTimer = null;
+    requestCloudSync(false);
+  }, SYNC_FETCH_MS);
+}
+
+async function doCloudSync(manual){
+  cloudErr = '';
+  updateCloudStateUI();
+  try{
+    await cloudPull();
+    await cloudPush();
+    sync.lastSyncAt = Date.now();
+    saveSync();
+    updateCloudStateUI();
+    if(manual) toast('已同步');
+    return true;
+  }catch(e){
+    cloudErr = (e && e.message) ? e.message : '同步失败';
+    updateCloudStateUI();
+    if(manual) toast('同步失败：' + cloudErr);
+    return false;
+  }
+}
+
+function requestCloudSync(manual){
+  if(!sync.token) return Promise.resolve(false);
+  if(cloudBusy){ cloudAgain = true; return cloudBusy; }
+  cloudAgain = false;
+  const run = (async()=>{
+    let res = false, m = !!manual;
+    do{
+      cloudAgain = false;
+      res = await doCloudSync(m);
+      m = false;
+    }while(cloudAgain && sync.token);
+    return res;
+  })();
+  cloudBusy = run;
+  run.finally(()=>{
+    if(cloudBusy === run) cloudBusy = null;
+    updateCloudStateUI();
+  });
+  updateCloudStateUI();
+  return run;
+}
+
+/* 设置页 UI */
+function fmtClock(ts){ const d = new Date(ts); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+function cloudStateText(){
+  if(!sync.token) return '未开启';
+  if(cloudBusy) return '同步中…';
+  if(cloudErr) return '同步失败：' + cloudErr;
+  if(sync.lastSyncAt) return '上次同步 ' + fmtClock(sync.lastSyncAt);
+  return '已开启，等待同步';
+}
+function updateCloudStateUI(){
+  const el = document.getElementById('cloudState');
+  if(!el) return;
+  el.textContent = cloudStateText();
+  el.className = 'iv' + (cloudErr ? ' cloud-err' : '');
+  const saveBtn = document.getElementById('cloudSaveBtn');
+  if(saveBtn) saveBtn.disabled = !!cloudBusy;
+  const nowBtn = document.getElementById('cloudNowBtn');
+  if(nowBtn) nowBtn.disabled = !!cloudBusy;
+  const offBtn = document.getElementById('cloudOffBtn');
+  if(offBtn) offBtn.disabled = !!cloudBusy;
+}
+function renderCloudSync(){
+  const box = document.getElementById('cloudBox');
+  if(!box) return;
+  const has = !!sync.token;
+  box.innerHTML =
+    '<div class="item plain"><div class="ik">同步状态</div><div class="iv" id="cloudState"></div></div>' +
+    '<div class="item plain cloud-token"><input type="password" id="cloudTokenInput" autocomplete="off" spellcheck="false" placeholder="' +
+      (has ? '已保存 token（重新粘贴可替换）' : '粘贴 GitHub token') + '"></div>' +
+    '<div class="cloud-btns">' +
+      '<button type="button" class="btn primary" id="cloudSaveBtn">保存并同步</button>' +
+      (has ? '<button type="button" class="btn" id="cloudNowBtn">立即同步</button>' : '') +
+    '</div>' +
+    (has ? '<div class="cloud-off"><button type="button" class="btn" id="cloudOffBtn">断开同步（只清除本机 token）</button></div>' : '') +
+    '<div class="cloud-hint">仓库 <b>' + esc(CLOUD.owner + '/' + CLOUD.repo) + '</b> · 本机清单 <b>' + esc(ownLedgerName()) + '</b>（' + esc(sync.deviceName) + '）<br>' +
+    '开启后，这台设备记的账、改的分类和预算会写进这个公开仓库的清单文件，其他设备打开网页时合并进来。token 只存在这个浏览器里；建议用 Fine-grained token，只勾选这个仓库的 Contents 读写并设一个到期日。</div>';
+  updateCloudStateUI();
+  box.querySelector('#cloudSaveBtn').onclick = onCloudSaveToken;
+  if(has) box.querySelector('#cloudNowBtn').onclick = ()=> requestCloudSync(true);
+  if(has) box.querySelector('#cloudOffBtn').onclick = onCloudDisconnect;
+}
+
+function onCloudSaveToken(){
+  const inp = document.getElementById('cloudTokenInput');
+  const raw = inp ? inp.value.trim() : '';
+  if(!raw){ toast(sync.token ? '换 token 请粘贴新的；只是同步请点「立即同步」' : '请先粘贴 token'); return; }
+  if(/\s/.test(raw) || raw.length < 20){ toast('token 看起来不完整'); return; }
+  if(cloudBusy) return;
+  cloudErr = '';
+  let validated = false;
+  const run = (async()=>{
+    try{
+      const resp = await ghRequest('GET', '/repos/' + CLOUD.owner + '/' + CLOUD.repo, null, raw);
+      if(resp.status === 401) throw new Error('token 无效或已过期');
+      if(resp.status === 404) throw new Error('找不到仓库，或 token 没有这个仓库的权限');
+      if(!resp.ok) throw new Error(ghErrText(resp.status));
+      let j = null; try{ j = await resp.json(); }catch(e){}
+      if(j && j.permissions && j.permissions.push === false) throw new Error('token 没有写入权限（需要 Contents 读写）');
+    }catch(e){
+      const msg = (e && e.message) ? e.message : '校验失败';
+      toast('保存失败：' + msg);
+      return false;
+    }
+    sync.token = raw;
+    sync.ownSha = '';
+    sync.seen = {};
+    sync.lastSyncAt = 0;
+    saveSync();
+    validated = true;
+    return true;
+  })();
+  cloudBusy = run;
+  updateCloudStateUI();
+  run.finally(()=>{
+    if(cloudBusy === run) cloudBusy = null;
+    if(validated){
+      renderCloudSync();
+      toast('token 已保存，开始同步');
+      requestCloudSync(true);
+    }else{
+      updateCloudStateUI();
+    }
+  });
+  return run;
+}
+
+function onCloudDisconnect(){
+  if(!sync.token) return;
+  if(!confirm('断开后这台设备不再同步、也不会再上传。\n已经上传到 GitHub 的清单文件不会被删除（需要的话去 GitHub 手动删）。\n确定断开？')) return;
+  sync.token = '';
+  sync.ownSha = '';
+  sync.seen = {};
+  sync.lastSyncAt = 0;
+  cloudErr = '';
+  cloudAgain = false;
+  if(pushTimer){ clearTimeout(pushTimer); pushTimer = null; }
+  saveSync();
+  renderCloudSync();
+  toast('已断开云同步');
 }
 
 /* ============ 日期 / 周期 ============ */
@@ -779,7 +1238,8 @@ function renderExcludeBars(){
 }
 function clearExcludedInCycle(){
   let n = 0;
-  for(const r of recordsIn(currentCycle())){ if(r.exclude){ delete r.exclude; n++; } }
+  const now = Date.now();
+  for(const r of recordsIn(currentCycle())){ if(r.exclude){ delete r.exclude; r.updatedAt = now; n++; } }
   if(n === 0) return;
   save(); renderAll(); renderSettings();
   toast('已恢复计入 ' + n + ' 笔');
@@ -867,7 +1327,8 @@ function openBudgetEditor(){
       if(v > 99999999){ toast('预算金额太大了'); return; }
       data.budget = {
         amount: Math.round(v * 100) / 100,
-        excludeRent: document.getElementById('budgetRent').checked
+        excludeRent: document.getElementById('budgetRent').checked,
+        updatedAt: Date.now()
       };
       save(); closeUtil(); renderAll(); renderSettings();
       toast('预算已设为 ¥' + money(data.budget.amount) + (data.budget.excludeRent ? '（不含房租）' : ''));
@@ -875,7 +1336,8 @@ function openBudgetEditor(){
     document.getElementById('budgetClear').onclick = ()=>{
       data.budget = {
         amount: 0,
-        excludeRent: document.getElementById('budgetRent').checked
+        excludeRent: document.getElementById('budgetRent').checked,
+        updatedAt: Date.now()
       };
       save(); closeUtil(); renderAll(); renderSettings();
       toast('已清除预算');
@@ -963,6 +1425,7 @@ function renderSettings(){
   const bs = normBudget(data.budget);
   document.getElementById('budgetSetVal').textContent = bs.amount > 0 ? '¥' + money(bs.amount) : '未设置';
   document.getElementById('budgetRentChk').checked = bs.excludeRent;
+  renderCloudSync();
 }
 
 function renderChips(type){
@@ -979,6 +1442,7 @@ function renderChips(type){
       if(data.categories[type].length <= 1){ toast('至少保留一个分类'); return; }
       if(confirm('删除分类「'+name+'」？\n已经记过的账不受影响。')){
         data.categories[type].splice(i,1);
+        data.categories.updatedAt = Date.now();
         save(); renderChips(type); renderAll();
       }
     });
@@ -991,6 +1455,7 @@ function renderChips(type){
     if(data.categories[type].some(c=>c.n===n)){ toast('已经有这个分类了'); return; }
     const emoji = prompt('给它一个图标（直接输入一个 emoji，留空用默认）', '📦');
     data.categories[type].push({n, e:(emoji && emoji.trim()) ? emoji.trim().slice(0,4) : '📦'});
+    data.categories.updatedAt = Date.now();
     save(); renderChips(type);
   });
 }
@@ -1108,12 +1573,14 @@ function commitEntry(){
     if(r){
       r.type = entry.type; r.amount = amount; r.category = entry.category;
       r.date = entry.date; r.note = entry.note;
+      r.updatedAt = Date.now();
     }
     toast('已修改');
   }else{
+    const now = Date.now();
     data.records.push({
       id: uid(), type: entry.type, amount, category: entry.category,
-      date: entry.date, note: entry.note, createdAt: Date.now()
+      date: entry.date, note: entry.note, createdAt: now, updatedAt: now
     });
     toast('已记录 ' + (entry.type==='expense'?'支出':'收入') + ' ¥' + money(amount));
   }
@@ -1131,6 +1598,8 @@ function deleteEntry(){
   if(!entry || !entry.id) return;
   if(!confirm('删除这笔记录？')) return;
   data.records = data.records.filter(r => r.id !== entry.id);
+  if(!data.deleted || typeof data.deleted !== 'object') data.deleted = {};
+  data.deleted[entry.id] = Date.now();   // 墓碑：让云同步的其他设备也删掉这笔
   save(); closeEntry(); renderAll(); toast('已删除');
 }
 
@@ -1238,8 +1707,20 @@ function doImport(){
       if(!confirm('确认用这份备份覆盖当前数据？\n备份里有 ' + d.records.length + ' 笔记录。')) return;
       data = d;
       if(!data.settings) data.settings = {startDay:1};
+      if(typeof data.settings.startDay !== 'number') data.settings.startDay = 1;
+      if(typeof data.settings.updatedAt !== 'number') data.settings.updatedAt = 0;
       data.budget = normBudget(data.budget);
       if(!data.categories) data.categories = structuredClone(DEFAULT_DATA.categories);
+      if(typeof data.categories.updatedAt !== 'number') data.categories.updatedAt = 0;
+      if(!Array.isArray(data.records)) data.records = [];
+      if(!data.deleted || typeof data.deleted !== 'object' || Array.isArray(data.deleted)) data.deleted = {};
+      if(typeof data.clearedAt !== 'number') data.clearedAt = 0;
+      // 恢复备份视为最新：把时间戳抬到当前，避免云同步时被其他设备的旧状态覆盖
+      const now = Date.now();
+      data.settings.updatedAt = now;
+      data.budget.updatedAt = now;
+      data.categories.updatedAt = now;
+      for(const r of data.records) r.updatedAt = now;
       save(); closeUtil(); cycleOffset = 0; renderAll(); renderSettings();
       toast('已恢复 ' + data.records.length + ' 笔记录');
     };
@@ -1283,6 +1764,7 @@ document.getElementById('entryExcludeBtn').onclick = ()=>{
   if(!r) return;
   if(r.exclude){ delete r.exclude; toast('已恢复计入统计'); }
   else { r.exclude = true; toast('已排除，不计入统计'); }
+  r.updatedAt = Date.now();
   save(); closeEntry(); renderAll(); renderSettings();
 };
 document.getElementById('mask').onclick = ()=>{ closeEntry(); closeUtil(); };
@@ -1311,6 +1793,7 @@ document.querySelectorAll('.seg button').forEach(b=>{
 
 document.getElementById('startDaySel').addEventListener('change', (ev)=>{
   data.settings.startDay = +ev.target.value;
+  data.settings.updatedAt = Date.now();
   save(); cycleOffset = 0; renderAll(); renderSettings();
   toast('周期已改为每月 ' + data.settings.startDay + ' 号开始');
 });
@@ -1318,7 +1801,7 @@ document.getElementById('startDaySel').addEventListener('change', (ev)=>{
 document.getElementById('btnBudget').onclick = openBudgetEditor;
 document.getElementById('budgetRentChk').addEventListener('change', (ev)=>{
   const b = normBudget(data.budget);
-  data.budget = { amount: b.amount, excludeRent: ev.target.checked };
+  data.budget = { amount: b.amount, excludeRent: ev.target.checked, updatedAt: Date.now() };
   save(); renderAll(); renderSettings();
   toast(ev.target.checked ? '房租已设为不计入预算' : '房租已计入预算');
 });
@@ -1329,7 +1812,11 @@ document.getElementById('btnImport').onclick = doImport;
 document.getElementById('btnClear').onclick = ()=>{
   if(!confirm('确定清空全部 ' + data.records.length + ' 笔记录？\n清空后无法找回，建议先导出备份。')) return;
   if(!confirm('再确认一次：真的要全部删除吗？')) return;
+  const now = Date.now();
+  if(!data.deleted || typeof data.deleted !== 'object') data.deleted = {};
+  for(const r of data.records) data.deleted[r.id] = now;   // 墓碑：云同步的其他设备也清掉
   data.records = [];
+  data.clearedAt = now;
   save(); renderAll(); renderSettings(); toast('已清空');
 };
 
@@ -1347,7 +1834,13 @@ if('serviceWorker' in navigator && location.protocol === 'https:'){
 }
 renderAll();
 renderSettings();
-syncInbox();
+(async ()=>{
+  try{ await syncInbox(); }catch(e){}
+  if(sync.token) requestCloudSync(false);
+})();
+document.addEventListener('visibilitychange', ()=>{
+  if(document.visibilityState === 'visible' && sync.token) requestCloudSync(false);
+});
 </script>
 </body>
 </html>

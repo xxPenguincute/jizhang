@@ -1,5 +1,5 @@
 // 离线缓存：没网也能打开记账
-const CACHE = 'jizhang-v1';
+const CACHE = 'jizhang-v2';
 const FILES = [
   './',
   './index.html',
@@ -28,6 +28,10 @@ self.addEventListener('activate', (e) => {
 // 网络优先，失败回落到缓存，保证改版后能拿到新版
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
+  // 只处理本站静态文件；GitHub API 等外部请求直接交给浏览器，不经过缓存
+  let origin = '';
+  try { origin = new URL(e.request.url).origin; } catch (err) { return; }
+  if (origin !== self.location.origin) return;
   e.respondWith(
     fetch(e.request)
       .then(resp => {
