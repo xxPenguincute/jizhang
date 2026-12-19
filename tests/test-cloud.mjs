@@ -463,6 +463,87 @@ async function main() {
     })()`);
     check(r5.after === r5.before, '非法远端记录（类型/金额/日期/id）全部丢弃');
 
+    console.log('【11】旧数据（没有 updatedAt）的改动也能合并，且各端收敛');
+    const legacyRes = await evalJS(`(()=>{
+      const bak = JSON.parse(JSON.stringify(data));
+      // 一台设备：什么都还没在云同步后改过（updatedAt 全是 0，记录也没有 updatedAt）
+      data.settings = { startDay: 1, updatedAt: 0 };
+      data.budget = { amount: 0, excludeRent: true, updatedAt: 0 };
+      data.deleted = {};
+      data.clearedAt = 0;
+      data.categories = { expense: [{n:'餐饮',e:'🍚'}], income: [{n:'工资',e:'💰'}], updatedAt: 0 };
+      data.records = [
+        {id:'L1', type:'expense', amount:10, category:'餐饮', date:'2026-12-19', note:'旧账', createdAt:1000},
+        {id:'L2', type:'expense', amount:20, category:'餐饮', date:'2026-12-19', note:'房租', createdAt:2000}
+      ];
+      // 另一台设备：之前在旧版 App 改过预算 4000、起始日 25、加过分类、排除过 L2
+      const remoteLegacy = {
+        settings: { startDay: 25, updatedAt: 0 },
+        budget: { amount: 4000, excludeRent: true, updatedAt: 0 },
+        categories: { expense: [{n:'餐饮',e:'🍚'},{n:'交通',e:'🚇'}], income: [{n:'工资',e:'💰'}], updatedAt: 0 },
+        records: [
+          {id:'L1', type:'expense', amount:10, category:'餐饮', date:'2026-12-19', note:'旧账', createdAt:1000},
+          {id:'L2', type:'expense', amount:20, category:'餐饮', date:'2026-12-19', note:'房租', createdAt:2000, exclude:true}
+        ]
+      };
+      const c1 = mergeCloudSnapshot({ data: remoteLegacy });
+      const got = { changed:c1, sd:data.settings.startDay, bud:data.budget.amount,
+        cats:data.categories.expense.length, ex: !!data.records.find(r=>r.id==='L2').exclude };
+      // 反向：远端是不带 exclude 的旧记录，不能把已排除的改回来
+      const c2 = mergeCloudSnapshot({ data: { records: [
+        {id:'L2', type:'expense', amount:20, category:'餐饮', date:'2026-12-19', note:'房租', createdAt:2000}
+      ] } });
+      const kept = !!data.records.find(r=>r.id==='L2').exclude && c2 === false;
+      // 另一台原本预算 800 的旧设备，合并 4000 会采纳 4000
+      const b0 = data.budget;
+      data.budget = { amount: 800, excludeRent: true, updatedAt: 0 };
+      const c3 = mergeCloudSnapshot({ data: { budget: { amount: 4000, excludeRent: true, updatedAt: 0 } } });
+      const upTo = data.budget.amount;
+      data.budget = { amount: 4000, excludeRent: true, updatedAt: 0 };
+      const c4 = mergeCloudSnapshot({ data: { budget: { amount: 800, excludeRent: true, updatedAt: 0 } } });
+      const stays = data.budget.amount;
+      data.budget = b0;
+      data = bak;
+      return { got, kept, c3, upTo, c4, stays };
+    })()`);
+    check(legacyRes.got.changed === true && legacyRes.got.bud === 4000, `旧预算 4000 能覆盖默认的 0（实际：${legacyRes.got.bud}）`);
+    check(legacyRes.got.sd === 25 && legacyRes.got.cats === 2, '旧起始日 25 与旧分类列表能合并进来');
+    check(legacyRes.got.ex === true, '旧版排除的那笔 L2 能合并为已排除');
+    check(legacyRes.kept === true, '远端未排除的旧记录不会把排除状态改回去');
+    check(legacyRes.c3 === true && legacyRes.upTo === 4000 && legacyRes.c4 === false && legacyRes.stays === 4000, '两边旧预算不同时都收敛到同一个值（4000）');
+
+    console.log('【12】合并规则升级：清空 seen 后重新拉取其他设备清单');
+    const filesBak = new Map(ghFiles);
+    ghFiles.clear();
+    const legacySnap = {
+      version: 1, deviceId: 'legacy', deviceName: '旧设备', updatedAt: 1,
+      data: {
+        version: 1,
+        settings: { startDay: 28, updatedAt: 555 },
+        budget: { amount: 4321, excludeRent: true, updatedAt: 555 },
+        categories: { expense: [{n:'餐饮',e:'🍚'},{n:'交通',e:'🚇'}], income: [{n:'工资',e:'💰'}], updatedAt: 555 },
+        records: [{id:'legacy-1', type:'expense', amount:12, category:'餐饮', date:'2026-12-19', note:'旧设备账', createdAt:555, updatedAt:555}],
+        deleted: {}, clearedAt: 0
+      }
+    };
+    ghFiles.set('ledger-legacy.json', { sha: 'sha-legacy', content: Buffer.from(JSON.stringify(legacySnap)).toString('base64') });
+    await evalJS(`(()=>{
+      const s = JSON.parse(localStorage.getItem('jz_sync_v1'));
+      s.seen = {'ledger-legacy.json': 'sha-legacy'};
+      s.mergeVer = 1;
+      localStorage.setItem('jz_sync_v1', JSON.stringify(s));
+      localStorage.removeItem('jz_data_v1');
+    })()`);
+    await reload();
+    const legacyPulled = await waitFor(async () => {
+      const d = await getData();
+      return d && d.budget && d.budget.amount === 4321 && d.settings.startDay === 28 && d.records.some(r => r.id === 'legacy-1');
+    }, 8000);
+    check(!!legacyPulled, '升级后即使 seen 里记着旧 sha，也会重新拉取并合并（预算 4321 / 起始日 28）');
+    check((await getSync()).mergeVer === 2, '合并规则版本已写入 jz_sync_v1（=2）');
+    ghFiles.clear();
+    for (const [k, v] of filesBak) ghFiles.set(k, v);
+
     // 恢复现场并截图
     await restoreStorage(savedCur);
     await sleep(400);

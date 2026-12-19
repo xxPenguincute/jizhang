@@ -154,14 +154,15 @@ node tests/test-cycle.js
 用户要「手机/电脑上自己记的账和改的设置也能同步、各端互见」。方案：**每台设备只写自己的清单文件** `ledger-<设备id>.json`（放在仓库根），打开或改完时把所有 `ledger-*.json` 合并进来。`inbox.json` 仍只由 AI 写；各设备写的清单自己独占，不会互相覆盖。
 
 - **token**：用户自己去 GitHub 生成 Fine-grained PAT（只选 `xxPenguincute/jizhang`、`Contents: Read and write`、设到期），在设置页「云同步（GitHub）」里粘贴。**token 只存在该浏览器的 `localStorage` 键 `jz_sync_v1`**，不写进 `jz_data_v1`、不回显、不进仓库。保存前先 `GET /repos/xxPenguincute/jizhang` 校验 `permissions.push`。
-- **`jz_sync_v1`**：`{token, deviceId（6位小写hex，随机生成，校验 /^[a-z0-9]{4,12}$/）, deviceName（UA 判断：手机/电脑）, lastSyncAt, ownSha（自己清单的最新 blob sha，用来省一次 GET、也用来发现 409 冲突）, seen:{文件名: sha}（已拉取过的别人清单 sha，避免重复下载）}`。
+- **`jz_sync_v1`**：`{token, deviceId（6位小写hex，随机生成，校验 /^[a-z0-9]{4,12}$/）, deviceName（UA 判断：手机/电脑）, lastSyncAt, ownSha（自己清单的最新 blob sha，用来省一次 GET、也用来发现 409 冲突）, seen:{文件名: sha}（已拉取过的别人清单 sha，避免重复下载）, mergeVer（合并规则版本，见下）}`。
 - **清单格式**：`{version:1, deviceId, deviceName, updatedAt, data:{ version, settings, budget, categories, records, deleted, clearedAt }}`。`buildCloudSnapshot()` 生成。
 - **写入**：`cloudPush()` 用 GitHub Contents API：无 `ownSha` 先 GET 拿 sha（404 表示第一次）；PUT `{message, content(base64, UTF-8 安全: b64enc/b64dec), branch:'main', sha?}`；遇到 409/404/422 清掉 `ownSha` 重试，最多 3 次。
 - **读取**：`cloudPull()` GET `contents/?ref=main` 列目录 → 过滤 `/^ledger-[a-z0-9]+\.json$/` 且不是自己的、sha 未变则跳过 → GET 文件 → `b64dec` → JSON.parse → `mergeCloudSnapshot()`。任何单文件损坏只跳过那一个。
 - **合并规则（`mergeCloudSnapshot`，都在本机 data 上原地合并）**：
-  - 记录按 `id`：本地没有→加入；两边都有→`recTime()`（`max(updatedAt, createdAt)`）更大的一方胜出，整条替换（所以 exclude 也会跟着被替换/清除）。
+  - 记录按 `id`：本地没有→加入；两边都有→`recTime()`（`max(updatedAt, createdAt)`）更大的一方胜出，整条替换（所以 exclude 也会跟着被替换/清除）。**时间相同**（旧数据没写 `updatedAt`，两边都是 0）时用 `recTieKey()` 确定性比较（先看 `exclude`，再看字段拼出的字符串）：谁大取谁。这样旧版 App 改过的排除状态能单向合并过来，且各端收敛到同一个值（不会 A 拿 B 的、B 拿 A 的）。
   - 删除：`deleted[id]` 墓碑取最大时间；`clearedAt` 取最大。「清空全部」会给每条现有记录写墓碑并抬高 `clearedAt`。`recTime <= max(墓碑, clearedAt)` 的记录视为已删（本地已有的会被移掉，远端来的不再加入）；**晚于**墓碑/清空线的记录（之后新记或又改过的）才生效。
-  - `settings` / `budget` / `categories`：按各自的 `updatedAt` 取更大的一方，字段校验在 `normBudget` / `normCategories`。记录须通过 `normRecord`（字段/长度/日期/金额校验，非法丢弃）。
+  - `settings` / `budget` / `categories`：按各自的 `updatedAt` 取更大的一方；**时间相同**时分别用 `startDayTieKey()` / `budgetTieKey()` / `categoriesTieKey()` 确定性比较（预算优先非 0 且金额大者，分类优先数量多者）。字段校验在 `normBudget` / `normCategories`。记录须通过 `normRecord`（字段/长度/日期/金额校验，非法丢弃）。
+  - **`SYNC_MERGE_VER`（当前 2）存在 `jz_sync_v1.mergeVer`**：改动合并规则时把它 +1；`loadSync()` 发现版本不同会清空 `seen` 并重写，这样各端升级后会**重新拉取一次**之前因 sha 未变而跳过的其他设备清单（否则旧端修正规则后永远不合并）。
   - 合并有变化时 `save(true)`（silent，不触发上传）并 `renderAll(); renderSettings();`；随后 `doCloudSync` 会接着 `cloudPush()`，把合并结果（含墓碑）写回自己的清单，让别的设备也能收敛。
 - **触发**：`save()` 末尾 `scheduleCloudPush()`（防抖 1.2s → `requestCloudSync(false)`，同步中的再次请求置 `cloudAgain` 排下一轮）；启动时先 `syncInbox()` 再 `requestCloudSync(false)`（仅当有 token）；`visibilitychange` 回到可见时也会拉一次；设置页「立即同步」= `requestCloudSync(true)`（带 toast）。**未配置 token 时一个 GitHub 请求都不发**（测试覆盖）。
 - **各修改点都必须更新对应 `updatedAt`**：`commitEntry`（新建与修改）、删除看 `deleteEntry`、排除/恢复（`entryExcludeBtn`、`clearExcludedInCycle`）、周期起始日、预算保存/清除/房租开关、分类增删。`doImport` 恢复备份会把 settings/budget/categories/所有 record 的 `updatedAt` 抬到当前时间（视为最新，避免被旧远端覆盖）。

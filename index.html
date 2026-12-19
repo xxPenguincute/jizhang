@@ -632,6 +632,7 @@ async function syncInbox(){
 const CLOUD = { owner: 'xxPenguincute', repo: 'jizhang', branch: 'main', api: 'https://api.github.com' };
 const SYNC_KEY = 'jz_sync_v1';
 const SYNC_FETCH_MS = 1200;
+const SYNC_MERGE_VER = 2;   // 合并规则版本；升级后会清空 seen 重新拉取一次
 
 function numOr0(v){ return (typeof v === 'number' && isFinite(v)) ? v : 0; }
 function newDeviceId(){
@@ -654,11 +655,18 @@ function loadSync(){
     deviceName: (typeof s.deviceName === 'string' && s.deviceName) ? s.deviceName.slice(0,12) : '',
     lastSyncAt: numOr0(s.lastSyncAt),
     ownSha: typeof s.ownSha === 'string' ? s.ownSha : '',
-    seen: (s.seen && typeof s.seen === 'object' && !Array.isArray(s.seen)) ? s.seen : {}
+    seen: (s.seen && typeof s.seen === 'object' && !Array.isArray(s.seen)) ? s.seen : {},
+    mergeVer: numOr0(s.mergeVer)
   };
+  if(out.mergeVer !== SYNC_MERGE_VER){
+    // 合并规则升级过：清掉「已合并文件」的缓存，下次打开会重新拉一遍其他设备的清单
+    out.seen = {};
+    out.mergeVer = SYNC_MERGE_VER;
+    s = null;
+  }
   if(!out.deviceId) out.deviceId = newDeviceId();
   if(!out.deviceName) out.deviceName = defaultDeviceName();
-  if(!s.deviceId || !s.deviceName){ try{ localStorage.setItem(SYNC_KEY, JSON.stringify(out)); }catch(e){} }
+  if(!s || !s.deviceId || !s.deviceName){ try{ localStorage.setItem(SYNC_KEY, JSON.stringify(out)); }catch(e){} }
   return out;
 }
 function saveSync(){
@@ -729,6 +737,22 @@ function normCategories(c){
   return { expense: ex, income: inc, updatedAt: numOr0(c.updatedAt) };
 }
 
+/* 合并时间相同时的确定性排序键（旧数据没有 updatedAt，两台设备都可能是 0；
+   用同一套键比较，保证各端最终收敛到同一个值，而不是各留各的） */
+function recTieKey(r){
+  return (r.exclude ? '1' : '0') + '|' + r.type + '|' + r.amount + '|' + r.category + '|' + r.date + '|' + r.note;
+}
+function startDayTieKey(d){ return (d !== 1 ? '1' : '0') + '|' + String(d).padStart(2, '0'); }
+function budgetTieKey(b){
+  const n = normBudget(b);
+  return (n.amount > 0 ? '1' : '0') + '|' + String(Math.round(n.amount * 100)).padStart(14, '0') + '|' + (n.excludeRent ? '1' : '0');
+}
+function categoriesTieKey(c){
+  const n = normCategories(c);
+  if(!n) return '';
+  return String(n.expense.length + n.income.length).padStart(4, '0') + '|' + JSON.stringify([n.expense, n.income]);
+}
+
 /* 把一个远端快照合并进本机 data；返回是否有变化 */
 function mergeCloudSnapshot(snap){
   if(!snap || typeof snap !== 'object') return false;
@@ -760,8 +784,12 @@ function mergeCloudSnapshot(snap){
       const at = idx.get(r.id);
       if(at === undefined){
         data.records.push(r); idx.set(r.id, data.records.length - 1); changed = true;
-      }else if(recTime(r) > recTime(data.records[at])){
-        data.records[at] = r; changed = true;
+      }else{
+        const cur = data.records[at];
+        const tr = recTime(r), tc = recTime(cur);
+        if(tr > tc || (tr === tc && recTieKey(r) > recTieKey(cur))){
+          data.records[at] = r; changed = true;
+        }
       }
     }
   }
@@ -773,22 +801,28 @@ function mergeCloudSnapshot(snap){
   }
   if(kept.length !== data.records.length) data.records = kept;
 
-  // 设置 / 预算 / 分类：按最后修改时间取新的
+  // 设置 / 预算 / 分类：按最后修改时间取新的；时间相同（如旧数据都没有 updatedAt）按时确定性键比较
   const rs = rem.settings;
   if(rs && typeof rs === 'object' && typeof rs.startDay === 'number' && rs.startDay >= 1 && rs.startDay <= 31 && Math.floor(rs.startDay) === rs.startDay){
-    if(numOr0(rs.updatedAt) > numOr0(data.settings.updatedAt)){
-      data.settings.startDay = rs.startDay;
-      data.settings.updatedAt = rs.updatedAt;
-      changed = true;
+    const rt = numOr0(rs.updatedAt), lt = numOr0(data.settings.updatedAt);
+    if(rt > lt || (rt === lt && startDayTieKey(rs.startDay) > startDayTieKey(data.settings.startDay))){
+      if(data.settings.startDay !== rs.startDay){ data.settings.startDay = rs.startDay; changed = true; }
+      if(rt > lt && numOr0(data.settings.updatedAt) !== rt){ data.settings.updatedAt = rt; changed = true; }
     }
   }
-  const rb = normBudget(rem.budget);
-  if(rb.updatedAt > numOr0(normBudget(data.budget).updatedAt)){
-    data.budget = rb; changed = true;
+  const rb = normBudget(rem.budget), lb = normBudget(data.budget);
+  const rbt = rb.updatedAt, lbt = lb.updatedAt;
+  if(rbt > lbt || (rbt === lbt && budgetTieKey(rb) > budgetTieKey(lb))){
+    if(rb.amount !== lb.amount || rb.excludeRent !== lb.excludeRent || rbt !== lbt){
+      data.budget = rb; changed = true;
+    }
   }
   const rc = normCategories(rem.categories);
-  if(rc && rc.updatedAt > numOr0(data.categories.updatedAt)){
-    data.categories = rc; changed = true;
+  if(rc){
+    const rct = rc.updatedAt, lct = numOr0(data.categories.updatedAt);
+    if(rct > lct || (rct === lct && categoriesTieKey(rc) > categoriesTieKey(data.categories))){
+      data.categories = rc; changed = true;
+    }
   }
   return changed;
 }
