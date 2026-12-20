@@ -41,7 +41,10 @@ async function handleGh(req, res, u) {
   const p = u.pathname.slice('/__gh'.length);
   ghCalls.push({ method: req.method, path: p });
   if (ghFail) return sendJson(res, 500, { message: 'Server Error' });
-  if ((req.headers.authorization || '') !== GOOD_AUTH) return sendJson(res, 401, { message: 'Bad credentials' });
+  // 公开仓库：不带 Authorization 的 GET 允许（匿名只读）；带了错误 token 一律 401；写操作必须带对 token
+  const auth = req.headers.authorization || '';
+  if (auth && auth !== GOOD_AUTH) return sendJson(res, 401, { message: 'Bad credentials' });
+  const authed = auth === GOOD_AUTH;
   const repoPath = '/repos/xxPenguincute/jizhang';
   if (req.method === 'GET' && p === repoPath) {
     return sendJson(res, 200, { full_name: 'xxPenguincute/jizhang', permissions: { push: ghPermPush, pull: true } });
@@ -60,6 +63,7 @@ async function handleGh(req, res, u) {
       return sendJson(res, 200, { name, path: name, type: 'file', sha: f.sha, encoding: 'base64', content: f.content });
     }
     if (req.method === 'PUT') {
+      if (!authed) return sendJson(res, 401, { message: 'Bad credentials' });
       let body = {};
       try { body = JSON.parse(await readBody(req)); } catch (e) {}
       if (typeof body.content !== 'string') return sendJson(res, 422, { message: 'Invalid content' });
@@ -215,15 +219,18 @@ async function main() {
       }));
     })()`;
 
-    console.log('【1】未配置 token：不产生任何 GitHub 请求');
+    console.log('【1】未填 token：匿名只读拉取，不写任何文件');
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/index.html` });
     await waitFor(() => evalJS(`document.readyState === 'complete' && !!document.getElementById('ledgerList')`));
     await evalJS(SEED);
     await reload();
     await waitFor(async () => (await text('#sumExpense')).trim() === '38.50');
     await nav('settings');
-    check((await text('#cloudState')).trim() === '未开启', '设置页显示云同步「未开启」');
-    check(ghCalls.length === 0, `未配置 token 时没有请求 GitHub API（实际 ${ghCalls.length} 次）`);
+    await waitFor(async () => (await text('#cloudState')).trim().includes('只读同步'), 5000);
+    check((await text('#cloudState')).trim().includes('只读同步'), `设置页显示「只读同步（未填 token）」（实际：${(await text('#cloudState')).trim()}）`);
+    check(await evalJS(`!!document.getElementById('cloudNowBtn') && document.getElementById('cloudNowBtn').textContent === '读取云端'`), '无 token 时也有「读取云端」按钮');
+    check(ghCalls.length > 0 && ghCalls.every(c => c.method === 'GET'), `只发匿名 GET 读取公开仓库（实际 ${ghCalls.length} 次）`);
+    check(ghPushNames.length === 0 && ghFiles.size === 0, '没填 token 时不会写任何文件');
     check(await evalJS(`localStorage.getItem('jz_sync_v1') !== null && JSON.parse(localStorage.getItem('jz_sync_v1')).deviceId.length >= 4`), '已生成并保存本机设备 id');
 
     console.log('【2】错误的 token：提示无效，不保存');
@@ -231,7 +238,7 @@ async function main() {
     const badToast = await waitFor(async () => (await text('#toast')).includes('token 无效'), 5000);
     check(!!badToast, `toast 提示 token 无效（实际：${JSON.stringify((await text('#toast')).trim())}）`);
     await sleep(300);
-    check((await text('#cloudState')).trim() === '未开启', '状态仍为未开启');
+    check((await text('#cloudState')).trim().includes('只读同步'), '状态仍为只读同步（没有变成已开启）');
     check((await getSync()).token === '', '没有保存错误的 token');
     check(ghFiles.size === 0, '没有写任何文件');
 
@@ -541,6 +548,50 @@ async function main() {
     }, 8000);
     check(!!legacyPulled, '升级后即使 seen 里记着旧 sha，也会重新拉取并合并（预算 4321 / 起始日 28）');
     check((await getSync()).mergeVer === 2, '合并规则版本已写入 jz_sync_v1（=2）');
+    ghFiles.clear();
+    for (const [k, v] of filesBak) ghFiles.set(k, v);
+
+    console.log('【13】全新设备没填 token：打开即只读合并云端全部记录');
+    const pushesBefore = ghPushNames.length;
+    ghFiles.clear();
+    const td = (() => { const f = d => d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); return f(new Date()); })();
+    const phoneSnap = {
+      version: 1, deviceId: 'phone9', deviceName: '手机', updatedAt: 999999,
+      data: {
+        version: 1,
+        settings: { startDay: 1, updatedAt: 999999 },
+        budget: { amount: 4000, excludeRent: true, updatedAt: 999999 },
+        categories: { expense: [{n:'餐饮',e:'🍚'},{n:'交通',e:'🚇'}], income: [{n:'工资',e:'💰'}], updatedAt: 999999 },
+        records: [
+          {id:'p1', type:'expense', amount:60, category:'交通', date:td, note:'打车', createdAt:999, updatedAt:999999},
+          {id:'p2', type:'income', amount:11983.44, category:'工资', date:td, note:'', createdAt:999, updatedAt:999999}
+        ],
+        deleted: {}, clearedAt: 0
+      }
+    };
+    ghFiles.set('ledger-phone9.json', { sha: 'sha-phone9', content: Buffer.from(JSON.stringify(phoneSnap)).toString('base64') });
+    await evalJS(`(()=>{ localStorage.removeItem('jz_data_v1'); localStorage.removeItem('jz_sync_v1'); })()`);
+    await reload();
+    const roGot = await waitFor(async () => {
+      const d = await getData();
+      return d && d.records && d.records.some(r => r.id === 'p1') && d.records.some(r => r.id === 'p2');
+    }, 8000);
+    check(!!roGot, '匿名只读拉取并合并了 ledger-phone9.json 的记录');
+    const roData = await getData();
+    check(roData.records.find(r => r.id === 'p2').amount === 11983.44, '合并到收入记录（工资 11983.44）');
+    check(roData.budget.amount === 4000, '合并到云端预算 4000');
+    await waitFor(async () => flat(await text('#sumExpense')) === '60.00' && flat(await text('#sumIncome')) === '11,983.44', 4000);
+    check(flat(await text('#sumExpense')) === '60.00' && flat(await text('#sumIncome')) === '11,983.44', `账本顶部显示支出 60.00 / 收入 11,983.44（实际 ${flat(await text('#sumExpense'))} / ${flat(await text('#sumIncome'))}）`);
+    check(flat(await text('#sumBalance')) === '11,923.44', `结余 11,923.44（实际 ${flat(await text('#sumBalance'))}）`);
+    check(ghPushNames.length === pushesBefore, '没填 token 时不会上传（没有新的 PUT 写入）');
+    check([...ghFiles.keys()].filter(n => /^ledger-/.test(n) && n !== 'ledger-phone9.json').length === 0, '新设备没有生成自己的 ledger 文件');
+    check(JSON.stringify(await getSync()).includes('"token":""'), 'token 仍为空（没填）');
+    await nav('settings');
+    await waitFor(async () => (await text('#cloudState')).trim().includes('只读同步'), 4000);
+    check((await text('#cloudState')).trim().includes('只读同步'), '设置页显示只读同步状态');
+    await evalJS(`document.getElementById('cloudNowBtn').click()`);
+    const roToast = await waitFor(async () => (await text('#toast')).includes('只读'), 5000);
+    check(!!roToast, '点「读取云端」提示「已读取云端记录（只读）」');
     ghFiles.clear();
     for (const [k, v] of filesBak) ghFiles.set(k, v);
 

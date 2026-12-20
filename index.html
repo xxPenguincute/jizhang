@@ -998,12 +998,14 @@ function ghErrText(status){
   return '请求失败（' + status + '）';
 }
 async function ghRequest(method, path, body, token){
+  const tk = token || sync.token;
   let resp;
   try{
     resp = await fetch(CLOUD.api + path, {
       method,
       headers: Object.assign(
-        { 'Accept': 'application/vnd.github+json', 'Authorization': 'Bearer ' + (token || sync.token) },
+        { 'Accept': 'application/vnd.github+json' },
+        tk ? { 'Authorization': 'Bearer ' + tk } : {},
         body ? { 'Content-Type': 'application/json' } : {}
       ),
       body: body ? JSON.stringify(body) : undefined,
@@ -1095,11 +1097,11 @@ async function doCloudSync(manual){
   updateCloudStateUI();
   try{
     await cloudPull();
-    await cloudPush();
+    if(sync.token) await cloudPush();       // 没填 token 时只读拉取，不上传
     sync.lastSyncAt = Date.now();
     saveSync();
     updateCloudStateUI();
-    if(manual) toast('已同步');
+    if(manual) toast(sync.token ? '已同步' : '已读取云端记录（只读）');
     return true;
   }catch(e){
     cloudErr = (e && e.message) ? e.message : '同步失败';
@@ -1110,7 +1112,6 @@ async function doCloudSync(manual){
 }
 
 function requestCloudSync(manual){
-  if(!sync.token) return Promise.resolve(false);
   if(cloudBusy){ cloudAgain = true; return cloudBusy; }
   cloudAgain = false;
   const run = (async()=>{
@@ -1119,7 +1120,7 @@ function requestCloudSync(manual){
       cloudAgain = false;
       res = await doCloudSync(m);
       m = false;
-    }while(cloudAgain && sync.token);
+    }while(cloudAgain);
     return res;
   })();
   cloudBusy = run;
@@ -1134,7 +1135,12 @@ function requestCloudSync(manual){
 /* 设置页 UI */
 function fmtClock(ts){ const d = new Date(ts); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
 function cloudStateText(){
-  if(!sync.token) return '未开启';
+  if(!sync.token){
+    if(cloudBusy) return '读取云端中…';
+    if(cloudErr) return '只读读取失败：' + cloudErr;
+    if(sync.lastSyncAt) return '只读同步 ' + fmtClock(sync.lastSyncAt) + '（未填 token）';
+    return '只读同步（未填 token）';
+  }
   if(cloudBusy) return '同步中…';
   if(cloudErr) return '同步失败：' + cloudErr;
   if(sync.lastSyncAt) return '上次同步 ' + fmtClock(sync.lastSyncAt);
@@ -1162,14 +1168,16 @@ function renderCloudSync(){
       (has ? '已保存 token（重新粘贴可替换）' : '粘贴 GitHub token') + '"></div>' +
     '<div class="cloud-btns">' +
       '<button type="button" class="btn primary" id="cloudSaveBtn">保存并同步</button>' +
-      (has ? '<button type="button" class="btn" id="cloudNowBtn">立即同步</button>' : '') +
+      '<button type="button" class="btn" id="cloudNowBtn">' + (has ? '立即同步' : '读取云端') + '</button>' +
     '</div>' +
     (has ? '<div class="cloud-off"><button type="button" class="btn" id="cloudOffBtn">断开同步（只清除本机 token）</button></div>' : '') +
     '<div class="cloud-hint">仓库 <b>' + esc(CLOUD.owner + '/' + CLOUD.repo) + '</b> · 本机清单 <b>' + esc(ownLedgerName()) + '</b>（' + esc(sync.deviceName) + '）<br>' +
-    '开启后，这台设备记的账、改的分类和预算会写进这个公开仓库的清单文件，其他设备打开网页时合并进来。token 只存在这个浏览器里；建议用 Fine-grained token，只勾选这个仓库的 Contents 读写并设一个到期日。</div>';
+    (has
+      ? '开启后，这台设备记的账、改的分类和预算会写进这个公开仓库的清单文件，其他设备打开网页时合并进来。token 只存在这个浏览器里；建议用 Fine-grained token，只勾选这个仓库的 Contents 读写并设一个到期日。</div>'
+      : '没填 token 也能<b>只读同步</b>：打开网页时会读取这个公开仓库里其他设备的清单并合并显示，但在这台设备上的修改不会上传。要让这台设备也能上传，请填 Fine-grained token（只勾选这个仓库的 Contents 读写并设一个到期日）；token 只存在这个浏览器里。</div>');
   updateCloudStateUI();
   box.querySelector('#cloudSaveBtn').onclick = onCloudSaveToken;
-  if(has) box.querySelector('#cloudNowBtn').onclick = ()=> requestCloudSync(true);
+  box.querySelector('#cloudNowBtn').onclick = ()=> requestCloudSync(true);
   if(has) box.querySelector('#cloudOffBtn').onclick = onCloudDisconnect;
 }
 
@@ -2064,10 +2072,12 @@ renderAll();
 renderSettings();
 (async ()=>{
   try{ await syncInbox(); }catch(e){}
-  if(sync.token) requestCloudSync(false);
+  requestCloudSync(false);
 })();
 document.addEventListener('visibilitychange', ()=>{
-  if(document.visibilityState === 'visible' && sync.token) requestCloudSync(false);
+  if(document.visibilityState !== 'visible') return;
+  // 没填 token 时是匿名只读请求，同一分钟内不重复拉取，免得触发 GitHub 匿名限流
+  if(sync.token || !sync.lastSyncAt || Date.now() - sync.lastSyncAt > 60000) requestCloudSync(false);
 });
 </script>
 </body>

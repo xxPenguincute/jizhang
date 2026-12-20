@@ -46,7 +46,7 @@
 ## 3. 红线（改之前先看这里）
 
 1. **不引入任何框架、构建工具、npm 依赖。** 保持「一个 html 文件双击就能跑」。这是刻意的选择：用户不懂也不想装 Node/构建环境，上阿里云只要传静态文件。要加功能就在 `index.html` 里加。
-2. **数据默认只存本地。** 全部存在 `localStorage`，默认没有任何上传。这是对用户的承诺，写在设置页上了。**允许的两个请求**：① `syncInbox()` 读取同源静态文件 `./inbox.json`（「GitHub 免费版代记」）；② 用户**主动开启**「云同步（GitHub）」后，用本机保存的细粒度 token 调 `api.github.com` 读写仓库里自己的 `ledger-<设备id>.json`（用户 2026-12-19 明确同意的 A 方案，明细会写进公开仓库、token 存本机浏览器，已告知）。除此之外不要加埋点、CDN 引用、外部字体、统计脚本、第三方或自建后端请求——引了 CDN 就等于把访问记录送出去了。
+2. **数据默认只存本地。** 全部存在 `localStorage`，默认没有任何上传。这是对用户的承诺，写在设置页上了。**允许的两个请求**：① `syncInbox()` 读取同源静态文件 `./inbox.json`（「GitHub 免费版代记」）；② 云同步（GitHub）：**没填 token 时**打开/操作也只匿名 GET 公开仓库的 `ledger-*.json`（只读合并，2026-12-20 加，解决「新设备打开只看到 inbox 代记、看不到别的设备记录和收入」）；填了细粒度 token 后才会 PUT 写仓库里自己的 `ledger-<设备id>.json`（用户 2026-12-19 明确同意的 A 方案，明细会写进公开仓库、token 存本机浏览器，已告知）。除此之外不要加埋点、CDN 引用、外部字体、统计脚本、第三方或自建后端请求——引了 CDN 就等于把访问记录送出去了。
 3. **不硬编码可配置参数。** 周期起始日、分类、金额上限这类东西如果要改默认值或加限制，先问用户他的真实使用情况。这是用户全局 CLAUDE.md 里的规矩。
 4. **`git commit` / `git push` 必须用户明确开口才能做。** 改完文件就停下，把改动讲给他听。这条是铁律，「看起来做完了」不是授权。
 5. **改动 `localStorage` 数据结构必须写迁移。** 见第 5 节。用户的账就这一份，弄丢了找不回来。
@@ -172,7 +172,7 @@ node tests/test-cycle.js
 - **token**：用户自己去 GitHub 生成 Fine-grained PAT（只选 `xxPenguincute/jizhang`、`Contents: Read and write`、设到期），在设置页「云同步（GitHub）」里粘贴。**token 只存在该浏览器的 `localStorage` 键 `jz_sync_v1`**，不写进 `jz_data_v1`、不回显、不进仓库。保存前先 `GET /repos/xxPenguincute/jizhang` 校验 `permissions.push`。
 - **`jz_sync_v1`**：`{token, deviceId（6位小写hex，随机生成，校验 /^[a-z0-9]{4,12}$/）, deviceName（UA 判断：手机/电脑）, lastSyncAt, ownSha（自己清单的最新 blob sha，用来省一次 GET、也用来发现 409 冲突）, seen:{文件名: sha}（已拉取过的别人清单 sha，避免重复下载）, mergeVer（合并规则版本，见下）}`。
 - **清单格式**：`{version:1, deviceId, deviceName, updatedAt, data:{ version, settings, budget, categories, records, deleted, clearedAt }}`。`buildCloudSnapshot()` 生成。
-- **写入**：`cloudPush()` 用 GitHub Contents API：无 `ownSha` 先 GET 拿 sha（404 表示第一次）；PUT `{message, content(base64, UTF-8 安全: b64enc/b64dec), branch:'main', sha?}`；遇到 409/404/422 清掉 `ownSha` 重试，最多 3 次。
+- **写入**：`cloudPush()` 用 GitHub Contents API：无 `ownSha` 先 GET 拿 sha（404 表示第一次）；PUT `{message, content(base64, UTF-8 安全: b64enc/b64dec), branch:'main', sha?}`；遇到 409/404/422 清掉 `ownSha` 重试，最多 3 次。**只有 `sync.token` 非空时才调 `cloudPush()`**；`ghRequest` 只在有 token 时才带 `Authorization` 头（没 token 时是匿名请求，不能带空的 `Bearer `）。
 - **读取**：`cloudPull()` GET `contents/?ref=main` 列目录 → 过滤 `/^ledger-[a-z0-9]+\.json$/` 且不是自己的、sha 未变则跳过 → GET 文件 → `b64dec` → JSON.parse → `mergeCloudSnapshot()`。任何单文件损坏只跳过那一个。
 - **合并规则（`mergeCloudSnapshot`，都在本机 data 上原地合并）**：
   - 记录按 `id`：本地没有→加入；两边都有→`recTime()`（`max(updatedAt, createdAt)`）更大的一方胜出，整条替换（所以 exclude 也会跟着被替换/清除）。**时间相同**（旧数据没写 `updatedAt`，两边都是 0）时用 `recTieKey()` 确定性比较（先看 `exclude`，再看字段拼出的字符串）：谁大取谁。这样旧版 App 改过的排除状态能单向合并过来，且各端收敛到同一个值（不会 A 拿 B 的、B 拿 A 的）。
@@ -180,9 +180,9 @@ node tests/test-cycle.js
   - `settings` / `budget` / `categories`：按各自的 `updatedAt` 取更大的一方；**时间相同**时分别用 `startDayTieKey()` / `budgetTieKey()` / `categoriesTieKey()` 确定性比较（预算优先非 0 且金额大者，分类优先数量多者）。字段校验在 `normBudget` / `normCategories`。记录须通过 `normRecord`（字段/长度/日期/金额校验，非法丢弃）。
   - **`SYNC_MERGE_VER`（当前 2）存在 `jz_sync_v1.mergeVer`**：改动合并规则时把它 +1；`loadSync()` 发现版本不同会清空 `seen` 并重写，这样各端升级后会**重新拉取一次**之前因 sha 未变而跳过的其他设备清单（否则旧端修正规则后永远不合并）。
   - 合并有变化时 `save(true)`（silent，不触发上传）并 `renderAll(); renderSettings();`；随后 `doCloudSync` 会接着 `cloudPush()`，把合并结果（含墓碑）写回自己的清单，让别的设备也能收敛。
-- **触发**：`save()` 末尾 `scheduleCloudPush()`（防抖 1.2s → `requestCloudSync(false)`，同步中的再次请求置 `cloudAgain` 排下一轮）；启动时先 `syncInbox()` 再 `requestCloudSync(false)`（仅当有 token）；`visibilitychange` 回到可见时也会拉一次；设置页「立即同步」= `requestCloudSync(true)`（带 toast）。**未配置 token 时一个 GitHub 请求都不发**（测试覆盖）。
+- **触发**：`save()` 末尾 `scheduleCloudPush()`（防抖 1.2s → `requestCloudSync(false)`，**没 token 直接 return，不上传**，同步中的再次请求置 `cloudAgain` 排下一轮）；启动时先 `syncInbox()` 再 `requestCloudSync(false)`（**没 token 也会匿名只读拉一次**）；`visibilitychange` 回到可见时也会拉一次，但没 token 时距上次同步不足 60s 跳过（GitHub 匿名 API 限额 60 次/小时/IP：每次拉取 = 1 次列目录 + 变动文件各 1 次）；设置页「立即同步 / 读取云端」= `requestCloudSync(true)`（带 toast，无 token 时提示「已读取云端记录（只读）」）。**没 token 时只有匿名 GET，永远不 PUT/不创建自己的 ledger 文件**（测试【1】【13】覆盖）。
 - **各修改点都必须更新对应 `updatedAt`**：`commitEntry`（新建与修改）、删除看 `deleteEntry`、排除/恢复（`entryExcludeBtn`、`clearExcludedInCycle`）、周期起始日、预算保存/清除/房租开关、分类增删。`doImport` 恢复备份会把 settings/budget/categories/所有 record 的 `updatedAt` 抬到当前时间（视为最新，避免被旧远端覆盖）。
-- **状态提示**：`renderCloudSync()` 画设置页 `#cloudBox`（状态、token 输入、保存并同步/立即同步/断开）；`cloudStateText()` 优先级：未开启 → 同步中 → 同步失败：原因 → 上次同步 hh:mm。`onCloudSaveToken()` 里校验用 `ghRequest(..., raw)` 传候选 token（**不能**用 `sync.token`，此时还是空）；`onCloudDisconnect()` 只清本机 `jz_sync_v1`，不删仓库文件。
+- **状态提示**：`renderCloudSync()` 画设置页 `#cloudBox`（状态、token 输入、保存并同步/立即同步[无 token 时按钮叫「读取云端」]/断开）；`cloudStateText()` 没 token 时：读取云端中… → 只读读取失败：原因 → 只读同步 hh:mm（未填 token）或 只读同步（未填 token）；有 token 时：同步中 → 同步失败：原因 → 上次同步 hh:mm。`onCloudSaveToken()` 里校验用 `ghRequest(..., raw)` 传候选 token（**不能**用 `sync.token`，此时还是空）；`onCloudDisconnect()` 只清本机 `jz_sync_v1`，不删仓库文件。
 - **`sw.js`**：只缓存同源 GET 请求（`origin !== self.location.origin` 直接 return），CACHE 名 `jizhang-v4`（2026-12-19 换像素主题 v2→v3、再换账本图标 v3→v4）；GitHub API 请求不进 Service Worker 缓存。
 - 测试：`node tests/test-cloud.mjs`（自带 8794 端口、假 GitHub Contents API + fetch 改写 + 同一浏览器换 localStorage 模拟两台设备）。
 

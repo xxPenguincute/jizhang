@@ -118,6 +118,15 @@ async function main() {
     cdp = await connect(tgt.webSocketDebuggerUrl);
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');
+    // 页面现在会在没填 token 时匿名只读拉取 GitHub 公开仓库；测试里拦掉外网请求，返回空目录列表
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+      const realFetch = window.fetch.bind(window);
+      window.fetch = function(input, init){
+        const url = (typeof input === 'string') ? input : ((input && input.url) || '');
+        if(url.indexOf('https://api.github.com') === 0) return Promise.resolve(new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } }));
+        return realFetch(input, init);
+      };
+    })();` });
 
     const errs = [];
     cdp.on('Runtime.exceptionThrown', p => errs.push('EXCEPTION: ' + (p.exceptionDetails.exception?.description || p.exceptionDetails.text)));
