@@ -38,6 +38,7 @@
 │   ├── test-inbox.mjs  ← 同上（Node + 本机 Chrome headless，零依赖）
 │   ├── test-exclude.mjs ← 「备注作主标题 + 排除某笔看其余」端到端测试
 │   ├── test-budget.mjs  ← 「每周期预算（房租不计入）」端到端测试
+│   ├── test-amount.mjs  ← 「金额输入：页面数字键盘 + 设备键盘」端到端测试
 │   ├── test-cloud.mjs   ← 「云同步（GitHub 直写）」端到端测试（假 GitHub API）
 │   └── screenshot.py   ← Playwright 端到端测试 + 截图
 └── CLAUDE.md / README.md
@@ -66,6 +67,10 @@
 - `manifest.json` 的 `background_color`（草地绿 `#6fa64a`）与 `theme_color`（木色 `#8a5a2b`）跟随主题；主屏幕图标 `icon-*.png` 已是像素风（2026-12-19 晚二版）：48×48 网格的草地 + 绿色硬皮账本（书脊/书页/金色 ¥ 带深棕描边/红色书签带）+ 小白花和草簇，iOS/Android 通用，满幅铺底方便 maskable 裁切；用离线 Python 脚本按目标尺寸整数映射生成（仓库里不放脚本、无构建步骤），换图标直接覆盖同名 PNG，并把 `sw.js` 的 `CACHE` 加一版。
 - **界面内图标也是像素格**（2026-12-19 晚）：分类 / 底部导航 / 空状态的 emoji 用 `PX_ICONS`（12×12 字符网格，键为去掉 `\uFE0F` 的 emoji）+ `PX_COLORS` 生成内联 SVG，`pxIcon(e)` 输出（未收录的 emoji 原样回退显示，用户在「添加分类」里自己填的新 emoji 不会坏）。**data 里分类仍存 emoji 不改结构**；新增渲染点用 `pxIcon(emojiOf(...))` / `pxIcon(c.e)`，不要直接拼 `esc(e)`。SVG 带 `shape-rendering="crispEdges"`、不引图片/外部请求；`.sechead::before` 的像素小星用 CSS 内联 data-URI SVG（唯一一处内联背景图）。
 - 改 UI 后按第 6 节跑测试并看 `/tmp/jz-build/` 的截图（浅色 + 深色都看）。
+- **记账面板的金额是真实 `<input id="amountInput">`**（2026-12-25 加，用户要「页面数字键盘和设备自带键盘都能输入」）：`type=text inputmode=decimal enterkeyhint=done placeholder=0`，样式是 `.amountline .num`（透明无边框、右对齐 44px 粗体）；原来那个只读的 `#amountDisp` + `.caret` 已删掉。**不要改回只读 span**。
+  - 状态只有一份 `entry.amountStr`，统一由 `setAmount(s)` 写回输入框；页面键盘走 `keyPress(k)` → `setAmount`，设备键盘走 `input` 事件 → `sanitizeAmount()`（只留数字和第一个小数点、最多两位小数、整数最多 9 位、去前导 0、全角数字/句号也认、单独 `.` 补成 `0.`）→ 写回 `entry.amountStr` 并回写输入框。`commitEntry()` 开头会再按输入框当前值 `sanitizeAmount` 一次以输入框为准。
+  - 点 `.amountline` 任意位置都会聚焦输入框（调起设备键盘）；输入框里 Enter 提交、Esc 关闭面板；点面板里其它地方会让输入框失焦。
+  - **设备键盘避让**：启动时用 `visualViewport` 算被键盘占掉的高度写入 `--kb`，`.sheet` 用 `bottom:var(--kb,0px)` 与 `max-height:calc(94% - var(--kb,0px))` 把面板抬到键盘上方，并在 `body.kb-open` 时隐藏页面 `#keypad`（iOS Safari 的 fixed 元素不会自己避让键盘；Android Chrome 自己缩视口时 `--kb` 为 0、页面键盘仍显示）。
 
 ## 4. 核心逻辑：记账周期（最容易出错的地方）
 
@@ -210,6 +215,9 @@ node tests/test-budget.mjs
 
 # 7. 云同步测试（自带 8794 端口 + 假 GitHub API；会写 /tmp/jz-build/cloud-settings.png）
 node tests/test-cloud.mjs
+
+# 8. 金额双键盘输入测试（自带 8795 端口；会写 /tmp/jz-build/amount-entry.png）
+node tests/test-amount.mjs
 ```
 
 `screenshot.py` 会往 localStorage 灌一批假数据，然后走完「看账本 → 看统计 → 改周期 → 记一笔 → 保存」的流程，顺便出浅色/深色两套截图。**改了 UI 就跑一遍看截图**，布局问题（元素重叠、溢出、空格子）只有看图才能发现，验证器和单元测试抓不到。
