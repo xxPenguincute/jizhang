@@ -163,7 +163,10 @@ nav button.active{color:var(--accent);}
 .card-title{
   font-size:13px;color:var(--text-secondary);margin-bottom:10px;font-weight:700;letter-spacing:.5px;
   padding-bottom:6px;border-bottom:1.5px dashed var(--sep);
+  display:flex;justify-content:space-between;align-items:baseline;gap:8px;
 }
+.card-title .ct-aux{font-size:11px;font-weight:600;letter-spacing:0;color:var(--text-tertiary);flex:none;}
+.barrow .bl .chev{color:var(--text-tertiary);font-size:16px;font-weight:400;flex:none;margin-left:-3px;}
 
 .summary{display:flex;align-items:flex-end;gap:14px;}
 .summary .main{flex:1;min-width:0;}
@@ -276,6 +279,43 @@ nav button .ic .pxi{width:22px;height:22px;}
 }
 .tcol .tl{font-size:10px;color:var(--text-tertiary);white-space:nowrap;}
 .tcol.cur .tl{color:var(--text-primary);font-weight:700;}
+
+/* 每日柱状图（本周期每一天的花费/收入，点柱子看当天明细） */
+.daily{display:flex;align-items:flex-end;gap:2px;height:112px;padding-top:2px;}
+.dcol{flex:1;min-width:0;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px;cursor:pointer;-webkit-tap-highlight-color:transparent;}
+.dcol .dbarwrap{flex:1;width:100%;display:flex;align-items:flex-end;justify-content:center;padding:0 1px;}
+.dcol .dbar{width:100%;max-width:16px;min-height:2px;border-radius:3px 3px 0 0;background:var(--series-1-soft);transition:height .3s ease;}
+.dcol.zero .dbar{background:var(--surface-2);}
+.dcol.sel .dbar{background:repeating-linear-gradient(90deg,var(--series-1) 0 5px,var(--series-1-soft) 5px 8px);}
+.dcol .dlab{font-size:9px;line-height:11px;height:11px;color:var(--text-tertiary);font-weight:600;white-space:nowrap;}
+.dcol.today .dlab{color:var(--text-primary);font-weight:800;}
+.dcol:active .dbar{opacity:.75;}
+.dd-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-top:10px;padding-top:9px;border-top:1.5px dashed var(--sep);font-size:12px;color:var(--text-secondary);font-weight:700;}
+.dd-head .dd-sum{flex:none;white-space:nowrap;}
+.dd-head .dd-sum b{font-size:15px;font-weight:800;margin-left:4px;}
+.dd-list .row{padding:9px 2px;}
+.dd-list .row + .row::before{left:48px;right:2px;}
+.dd-empty{font-size:12px;color:var(--text-tertiary);padding:8px 2px 2px;}
+.dd-readonly{font-size:11px;color:var(--text-tertiary);padding:8px 2px 0;text-align:center;}
+.stats-empty{font-size:13px;color:var(--text-tertiary);text-align:center;padding:16px 0 10px;}
+.barrow[data-cat]{cursor:pointer;-webkit-tap-highlight-color:transparent;}
+.barrow[data-cat]:active{opacity:.65;}
+
+/* 分类明细弹层（点分类占比里的一行） */
+.detail-sum{display:flex;gap:8px;padding:12px 14px 8px;}
+.ds-item{flex:1;min-width:0;background:var(--surface-2);border-radius:10px;padding:9px 4px;text-align:center;}
+.ds-k{font-size:11px;color:var(--text-secondary);margin-bottom:3px;font-weight:600;white-space:nowrap;}
+.ds-v{font-size:15px;font-weight:800;white-space:nowrap;}
+.detail-hint{font-size:12px;color:var(--text-tertiary);padding:0 16px 8px;line-height:1.6;}
+.detail-list{margin:0 14px 18px;}
+.detail-empty{text-align:center;color:var(--text-tertiary);font-size:13px;padding:20px 14px 34px;}
+
+/* 记账面板里的「常用备注」快捷标签 */
+.notechips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:0 12px 10px;margin-top:-4px;}
+.notechips .nctitle{font-size:11px;color:var(--text-tertiary);font-weight:700;margin-right:2px;}
+.nchip{background:var(--surface-2);color:var(--text-secondary);border-radius:8px;padding:5px 9px;font-size:12px;font-weight:600;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.nchip.on{background:var(--go-bg);color:var(--go-ink);}
+.nchip:active{opacity:.7;}
 
 /* ---------- 设置 ---------- */
 .list{
@@ -543,7 +583,12 @@ textarea.json{
       </div>
       <div class="exclbar" id="statsExclBar" style="display:none"></div>
       <div class="card">
-        <div class="card-title">本周期分类占比</div>
+        <div class="card-title"><span id="dailyTitle">每天花费</span><span class="ct-aux" id="dailyAux"></span></div>
+        <div class="daily" id="dailyChart"></div>
+        <div id="dailyDetail"></div>
+      </div>
+      <div class="card">
+        <div class="card-title"><span>本周期分类占比</span><span class="ct-aux">点一行看明细 ›</span></div>
         <div id="catBars"></div>
       </div>
       <div class="card">
@@ -628,7 +673,8 @@ textarea.json{
       <input type="text" id="noteInput" placeholder="备注（可不填）" maxlength="50">
       <input type="date" id="dateInput">
     </div>
-    <div id="entryExcludeWrap" style="display:none;padding:0 12px 12px;">
+    <div class="notechips" id="noteChips" style="display:none;"></div>
+    <div id="entryExcludeWrap" style="display:none;padding:0 12px 12px;"></div>
       <div class="btn" id="entryExcludeBtn">排除这笔，不计入统计</div>
     </div>
   </div>
@@ -1587,12 +1633,140 @@ function openBudgetEditor(){
 
 /* ============ 渲染：统计 ============ */
 let statType = 'expense';
+let dailySel = { key: '', date: '' };   // 每日柱状图里当前选中的那一天
+
+function statUnit(type){ return type === 'expense' ? '支出' : '收入'; }
+// 当前账本能否编辑（单机版恒为 true；多用户版的只读账本为 false，只展示明细不绑定点击编辑）
+function canEditBook(){
+  return !(typeof isViewer === 'function' && isViewer());
+}
+// 本周期里的每一天（从周期起始日到结束日前一天，按本地日期逐天递增）
+function cycleDays(c){
+  const out = [];
+  for(const d = new Date(c.start); d < c.end; d.setDate(d.getDate() + 1)){
+    out.push({ ds: fmtDate(d), day: d.getDate(), month: d.getMonth() + 1 });
+  }
+  return out;
+}
+// 统计明细里的一笔：有备注时备注当主标题；withDate=true 时副标题带日期（分类明细用），否则副标题放分类（当天明细用）
+function recStatRow(r, withDate){
+  const sign = r.type === 'expense' ? '-' : '+';
+  const cls = r.type === 'expense' ? 'c-exp' : 'c-inc';
+  const title = r.note ? r.note : r.category;
+  const sub = withDate ? (dayLabel(r.date) + (r.note ? ' · ' + r.category : '')) : (r.note ? r.category : '');
+  return '<div class="row" data-id="' + r.id + '">' +
+    '<div class="emoji">' + pxIcon(emojiOf(r.type, r.category)) + '</div>' +
+    '<div class="mid"><div class="cat">' + esc(title) + '</div>' +
+    (sub ? '<div class="note">' + esc(sub) + '</div>' : '') + '</div>' +
+    '<div class="amt tnum ' + cls + '">' + sign + money(r.amount) + '</div></div>';
+}
+
+// 点分类占比里的一行：弹出这个分类在本周期内的每一笔（合计 / 笔数 / 占比 + 记录列表）
+function openCatDetail(type, name){
+  const c = currentCycle();
+  const unit = statUnit(type);
+  const all = recordsIn(c).filter(r => !r.exclude && r.type === type);
+  const rs = all.filter(r => r.category === name).sort((a, b) =>
+    a.date < b.date ? 1 : a.date > b.date ? -1 : (b.createdAt || 0) - (a.createdAt || 0));
+  const sum = rs.reduce((s, r) => s + r.amount, 0);
+  const allSum = all.reduce((s, r) => s + r.amount, 0);
+  const pct = allSum > 0 ? (sum / allSum * 100).toFixed(1) : '0.0';
+  const ro = !canEditBook();
+  let html = '<div class="detail-sum">' +
+    '<div class="ds-item"><div class="ds-k">合计</div><div class="ds-v tnum ' + (type === 'expense' ? 'c-exp' : 'c-inc') + '">¥' + money(sum) + '</div></div>' +
+    '<div class="ds-item"><div class="ds-k">笔数</div><div class="ds-v tnum">' + rs.length + ' 笔</div></div>' +
+    '<div class="ds-item"><div class="ds-k">占本周期' + unit + '</div><div class="ds-v tnum">' + pct + '%</div></div>' +
+    '</div>' +
+    '<div class="detail-hint">' + esc(c.title) + ' · 不含已排除的记录' +
+      (rs.length ? (ro ? ' · 只读账本：只能查看' : ' · 点某一笔可以修改') : '') + '</div>';
+  html += rs.length
+    ? '<div class="list detail-list">' + rs.map(r => recStatRow(r, true)).join('') + '</div>'
+    : '<div class="detail-empty">这个周期没有「' + esc(name) + '」的' + unit + '记录</div>';
+  openUtil(name + ' · ' + unit + '明细', html, () => {
+    if(ro) return;
+    document.querySelectorAll('#utilBody .row[data-id]').forEach(el => {
+      el.onclick = () => { const id = el.dataset.id; closeUtil(); openEntry(id); };
+    });
+  });
+}
+
+// 统计页第一张卡：本周期「每天」的柱状图 + 选中那天的明细
+function renderDailyStats(c){
+  const chart = document.getElementById('dailyChart');
+  const detail = document.getElementById('dailyDetail');
+  if(!chart || !detail) return;
+  const unit = statUnit(statType);
+  const days = cycleDays(c);
+  const sums = {};
+  for(const r of recordsIn(c)){
+    if(r.exclude || r.type !== statType) continue;
+    sums[r.date] = (sums[r.date] || 0) + r.amount;
+  }
+  let total = 0, max = 0, maxDs = '';
+  for(const d of days){
+    const v = sums[d.ds] || 0;
+    total += v;
+    if(v > max){ max = v; maxDs = d.ds; }
+  }
+  document.getElementById('dailyTitle').textContent = statType === 'expense' ? '每天花费' : '每天收入';
+  document.getElementById('dailyAux').textContent = total > 0 ? ('合计 ¥' + money(total) + ' · 点柱子看当天') : '';
+  if(total <= 0){
+    chart.style.display = 'none';
+    chart.innerHTML = '';
+    detail.innerHTML = '<div class="stats-empty">这个周期还没有' + unit + '记录</div>';
+    return;
+  }
+  chart.style.display = '';
+  const key = c.startStr + '|' + statType;
+  const todayDs = fmtDate(new Date());
+  if(dailySel.key !== key || !days.some(d => d.ds === dailySel.date)){
+    dailySel = { key: key, date: maxDs || (days.some(d => d.ds === todayDs) ? todayDs : days[0].ds) };
+  }
+  // 周期很短（<=14 天）时每天都标日号；否则只在 1 号、5 的倍数日标，避免数字挤在一起（点柱子下方会显示完整日期）
+  const labelAll = days.length <= 14;
+  chart.innerHTML = days.map(d => {
+    const v = sums[d.ds] || 0;
+    const h = v > 0 ? Math.max(4, v / max * 100) : 0;
+    const cls = 'dcol' + (v > 0 ? '' : ' zero') + (d.ds === dailySel.date ? ' sel' : '') + (d.ds === todayDs ? ' today' : '');
+    const showLab = labelAll || d.day === 1 || d.day % 5 === 0;
+    return '<div class="' + cls + '" data-ds="' + d.ds + '">' +
+      '<div class="dbarwrap"><div class="dbar" style="height:' + h.toFixed(1) + '%"></div></div>' +
+      '<div class="dlab">' + (showLab ? String(d.day) : '') + '</div></div>';
+  }).join('');
+  chart.querySelectorAll('.dcol').forEach(el => {
+    el.onclick = () => { dailySel = { key: key, date: el.dataset.ds }; renderDailyStats(c); };
+  });
+
+  const sel = days.find(d => d.ds === dailySel.date) || days[0];
+  const selSum = sums[sel.ds] || 0;
+  const recs = recordsIn(c)
+    .filter(r => !r.exclude && r.type === statType && r.date === sel.ds)
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const ro = !canEditBook();
+  let h = '<div class="dd-head"><span class="dd-date">' + sel.month + '月' + sel.day + '日 ' + WEEK[parseDate(sel.ds).getDay()] + '</span>' +
+    '<span class="dd-sum">' + unit + '<b class="tnum ' + (statType === 'expense' ? 'c-exp' : 'c-inc') + '">' + (statType === 'expense' ? '-' : '+') + money(selSum) + '</b></span></div>';
+  if(!recs.length){
+    h += '<div class="dd-empty">这天没有' + unit + '记录</div>';
+  }else{
+    h += '<div class="dd-list">' + recs.map(r => recStatRow(r, false)).join('') + '</div>';
+    if(ro) h += '<div class="dd-readonly">只读账本：只能查看</div>';
+  }
+  detail.innerHTML = h;
+  if(!ro && recs.length){
+    detail.querySelectorAll('.row[data-id]').forEach(el => {
+      el.onclick = () => openEntry(el.dataset.id);
+    });
+  }
+}
 
 function renderStats(){
   const c = currentCycle();
   const rs = recordsIn(c).filter(r => !r.exclude && r.type === statType);
 
-  // 分类占比
+  // 每天柱状图 + 选中那天的明细
+  renderDailyStats(c);
+
+  // 分类占比（点一行可看这个分类具体花在哪些笔上）
   const agg = {};
   let total = 0;
   for(const r of rs){ agg[r.category] = (agg[r.category]||0) + r.amount; total += r.amount; }
@@ -1605,14 +1779,18 @@ function renderStats(){
     box.innerHTML = arr.map(([name, v])=>{
       const pct = total > 0 ? (v/total*100) : 0;
       const w = max > 0 ? (v/max*100) : 0;
-      return '<div class="barrow">' +
+      return '<div class="barrow" data-cat="' + esc(name) + '">' +
         '<div class="bl"><span class="ci">' + pxIcon(emojiOf(statType,name)) + '</span>' +
         '<span class="nm">' + esc(name) + '</span>' +
         '<span class="pc tnum">' + pct.toFixed(1) + '%</span>' +
-        '<span class="vv tnum">' + money(v) + '</span></div>' +
+        '<span class="vv tnum">' + money(v) + '</span>' +
+        '<span class="chev">›</span></div>' +
         '<div class="track"><div class="fill" style="width:' + w.toFixed(2) + '%"></div></div>' +
       '</div>';
     }).join('');
+    box.querySelectorAll('.barrow[data-cat]').forEach(el => {
+      el.onclick = () => openCatDetail(statType, el.dataset.cat);
+    });
   }
 
   // 趋势：含当前周期在内的最近 6 个
@@ -1700,6 +1878,81 @@ function renderChips(type){
   });
 }
 
+/* ============ 常用备注（记在本机，下次记账可以直接点选） ============ */
+// 存在 localStorage 的 jz_notes_v1：[{t:备注, c:用过几次, at:最近使用时间}]，最多 30 条。
+// 只是记账面板里的快捷标签，不写进账本数据（不参与云同步/多用户合并）；
+// 候选里还会参考当前账本 records 里已有的备注，所以老账本一打开就有可选项。
+const NOTE_HIST_KEY = 'jz_notes_v1';
+const NOTE_HIST_MAX = 30;
+const NOTE_CHIP_MAX = 6;
+function loadNoteHist(){
+  try{
+    const a = JSON.parse(localStorage.getItem(NOTE_HIST_KEY) || '[]');
+    if(!Array.isArray(a)) return [];
+    const out = [];
+    for(const it of a){
+      if(!it || typeof it !== 'object') continue;
+      const t = (typeof it.t === 'string') ? it.t.trim() : '';
+      if(!t || t.length > 50) continue;
+      if(out.some(x => x.t === t)) continue;
+      out.push({
+        t: t,
+        c: (typeof it.c === 'number' && isFinite(it.c) && it.c > 0) ? Math.floor(it.c) : 1,
+        at: (typeof it.at === 'number' && isFinite(it.at)) ? it.at : 0
+      });
+    }
+    return out.slice(0, NOTE_HIST_MAX);
+  }catch(e){ return []; }
+}
+function saveNoteHist(list){
+  try{ localStorage.setItem(NOTE_HIST_KEY, JSON.stringify(list)); }catch(e){}
+}
+function rememberNote(note){
+  const t = String(note || '').trim().slice(0, 50);
+  if(!t) return;
+  const list = loadNoteHist();
+  const hit = list.find(x => x.t === t);
+  if(hit){ hit.c += 1; hit.at = Date.now(); }
+  else list.push({ t: t, c: 1, at: Date.now() });
+  list.sort((a, b) => b.c - a.c || b.at - a.at);
+  saveNoteHist(list.slice(0, NOTE_HIST_MAX));
+}
+// 常用备注候选：本机记住的 + 当前账本里出现过的备注，按「用得多的在前、次数相同最近用过的在前」
+function noteCandidates(){
+  const map = new Map();
+  for(const x of loadNoteHist()) map.set(x.t, { t: x.t, c: x.c, at: x.at });
+  for(const r of data.records){
+    const t = String(r.note || '').trim();
+    if(!t || t.length > 50) continue;
+    const cur = map.get(t);
+    if(cur){ cur.c += 1; cur.at = Math.max(cur.at, r.createdAt || 0); }
+    else map.set(t, { t: t, c: 1, at: r.createdAt || 0 });
+  }
+  return Array.from(map.values()).sort((a, b) => b.c - a.c || b.at - a.at).slice(0, NOTE_CHIP_MAX);
+}
+function renderNoteChips(){
+  const box = document.getElementById('noteChips');
+  if(!box) return;
+  const cands = noteCandidates();
+  if(!cands.length){ box.style.display = 'none'; box.innerHTML = ''; return; }
+  const inp = document.getElementById('noteInput');
+  const cur = (inp.value || '').trim();
+  box.style.display = '';
+  box.innerHTML = '<span class="nctitle">常用</span>' + cands.map(x =>
+    '<button type="button" class="nchip' + (x.t === cur ? ' on' : '') + '" data-note="' + esc(x.t) + '">' + esc(x.t) + '</button>'
+  ).join('');
+  box.querySelectorAll('.nchip').forEach(el => {
+    el.onclick = () => {
+      const t = el.dataset.note;
+      // 再点一次已经选中的标签 = 取消这个备注
+      const next = (inp.value.trim() === t) ? '' : t;
+      inp.value = next;
+      if(entry) entry.note = next;
+      renderNoteChips();
+    };
+  });
+}
+
 /* ============ 记账面板 ============ */
 let entry = null;   // {id?, type, amountStr, category, date, note}
 
@@ -1778,6 +2031,7 @@ function syncEntryUI(){
   });
   document.getElementById('noteInput').value = entry.note;
   document.getElementById('dateInput').value = entry.date;
+  renderNoteChips();
 }
 
 function keyPress(k){
@@ -1828,6 +2082,7 @@ function commitEntry(){
   if(!(amount > 0)){ toast('请输入金额'); return; }
   if(!entry.category){ toast('请选择一个分类'); return; }
   entry.note = document.getElementById('noteInput').value.trim();
+  rememberNote(entry.note);   // 记住常用备注，下次打开记账面板可以直接点选
   entry.date = document.getElementById('dateInput').value || fmtDate(new Date());
 
   if(entry.id){
