@@ -1,0 +1,14 @@
+# 多用户记账 · Caddy 反向代理（自动 HTTPS）
+# install.sh 会把下面的 jizhang.example.com 替换成你传入的域名。
+# 域名解析（A 记录）要先指向这台服务器的公网 IP，Caddy 才能自动申请 Let's Encrypt 证书。
+# 证书到期前 Caddy 会自动续期，不需要手动操作。
+
+jizhang.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8787
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+	}
+}

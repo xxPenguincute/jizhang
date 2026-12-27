@@ -16,3 +16,6 @@ screenshots/
 # 绝不提交：用户的真实账目备份
 记账备份-*.json
 记账明细-*.csv
+
+# 多用户版本机运行数据（SQLite、备份、日志）
+server/data/

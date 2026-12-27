@@ -1,0 +1,32 @@
+[Unit]
+Description=Jizhang multi-user ledger server (python3 + sqlite)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=jizhang
+Group=jizhang
+WorkingDirectory=/opt/jizhang
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /opt/jizhang/app.py --host 127.0.0.1 --port 8787 --data-dir /var/lib/jizhang --public /opt/jizhang/public
+Restart=on-failure
+RestartSec=2
+
+# 只监听本机，由 Caddy 对外提供 HTTPS；收紧权限，进程只能写数据目录
+StateDirectory=jizhang
+StateDirectoryMode=700
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/jizhang
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

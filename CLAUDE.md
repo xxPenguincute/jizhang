@@ -39,8 +39,16 @@
 │   ├── test-exclude.mjs ← 「备注作主标题 + 排除某笔看其余」端到端测试
 │   ├── test-budget.mjs  ← 「每周期预算（房租不计入）」端到端测试
 │   ├── test-amount.mjs  ← 「金额输入：页面数字键盘 + 设备键盘」端到端测试
+│   ├── test-stats-notes.mjs ← 「统计：每日柱状图 + 分类明细弹层 + 常用备注标签」端到端测试
 │   ├── test-cloud.mjs   ← 「云同步（GitHub 直写）」端到端测试（假 GitHub API）
 │   └── screenshot.py   ← Playwright 端到端测试 + 截图
+├── server/          ← 多用户版（独立目录，不影响根目录单机版；见 5.7 节）
+│   ├── app.py       ← 后端：Python 3 标准库 + SQLite，零第三方依赖
+│   ├── public/      ← 多用户版前端（index.html 由 build 生成，别手改）
+│   ├── build/       ← build_multi.py + piece_a.js + piece_b.js + extra.css
+│   ├── deploy/      ← install.sh / jizhang.service / Caddyfile（一键部署）
+│   ├── tests/       ← test_api.py（接口）+ test_e2e.mjs（无头 Chrome 端到端）
+│   └── README.md    ← 多用户版说明（运行/接口/部署/备份）
 └── CLAUDE.md / README.md
 ```
 
@@ -191,6 +199,39 @@ node tests/test-cycle.js
 - **`sw.js`**：只缓存同源 GET 请求（`origin !== self.location.origin` 直接 return），CACHE 名 `jizhang-v4`（2026-12-19 换像素主题 v2→v3、再换账本图标 v3→v4）；GitHub API 请求不进 Service Worker 缓存。
 - 测试：`node tests/test-cloud.mjs`（自带 8794 端口、假 GitHub Contents API + fetch 改写 + 同一浏览器换 localStorage 模拟两台设备）。
 
+## 5.65 统计页每日柱状图 / 分类明细 / 常用备注（2026-12-27 加，用户提出）
+
+**统计 tab（`#view-stats`）从上到下三张卡**：
+1. **每日柱状图**（`renderDailyStats(c)`，卡 `#dailyChart` + 当天明细 `#dailyDetail`）：按**当前正在看的周期**（`currentCycle()`，不是固定自然月；startDay=1 时就是本月）逐天画柱，`cycleDays(c)` 从 `c.start` 到 `c.end` 前一天。只统计 `!r.exclude && r.type === statType` 的记录（和分类占比口径一致，被排除的房租不算）。柱高 = 当天合计 / 本周期单日最大合计；零值天是 `zero` 小灰条（2px）。日号标签：周期 ≤14 天全标，否则只标 1 号、5 的倍数（31 天时 7 个，不挤）。默认选中花得最多的那天（`dailySel`，key = `cycleStartStr|statType`，切换类型/周期自动重置），点柱子切到那天；下方明细头部显示 `M月D日 周X · 支出 -¥x`，列出当天每一笔（排除的不出现），点某一笔 `openEntry(id)` 打开编辑面板；没记录时显示「这天没有支出记录」；整周期没数据时隐藏柱状图只显示「这个周期还没有支出/收入记录」。
+2. **分类占比**（`#catBars`）：每行 `.barrow[data-cat]` 带 `›`，点击调 `openCatDetail(statType, name)` 打开 `openUtil` 弹层：汇总三格（合计 / 笔数 / 占本周期支出或收入 %，不含已排除记录）+ 按日期从新到旧（同日按 createdAt 倒序）列出每一笔（备注当主标题，副标题 `dayLabel(date) · 分类`）。点弹层里某一笔 → `closeUtil(); openEntry(id)`。收入 tab 走同一套（弹层标题「X · 收入明细」）。测试断言过排序和百分比，改口径要同步改 `tests/test-stats-notes.mjs`。
+3. 原来的「近 6 个周期」趋势（`#trendChart`）保持不动。
+
+**常用备注（`jz_notes_v1`，localStorage，本机设备级）**：`[{t, c, at}]`，最多 30 条；`rememberNote()` 在 `commitEntry()` 里（保存有效金额/分类之后）把非空备注计数 +1，次数相同按最近使用时间排序；`noteCandidates()` 把本机历史和**当前账本 records 里已有的备注**合并后取前 6 个（所以老账本一打开就有可选项）；`renderNoteChips()` 画在记账面板备注框下面 `#noteChips`（`syncEntryUI()` 末尾调用），点标签填进 `#noteInput`（`entry.note` 同步），再点已选中的标签 = 清空；没历史时整行隐藏。**不进账本 data、不参与云同步/多用户合并**（纯附加本地偏好，所以没升 `jz_data_v1`）。多用户版 `piece_b.js` 的 `clearLocalSession()` 和 `submitAuth()` 会 `removeItem('jz_notes_v1')`，换账号/退出后不残留上一个人的备注。
+- 多用户只读账本：`canEditBook()`（单机恒 true；多用户 `isViewer()` 为 true 时 false）让统计明细/分类明细**只读展示、不绑定 openEntry**，分类弹层提示「只读账本：只能查看」。
+- 新增测试：`node tests/test-stats-notes.mjs`（8796 端口，截图 `stats-daily.png`、`stats-daily-dark.png`、`stats-cat-detail.png`、`entry-note-chips.png`）；`server/tests/test_e2e.mjs`【8】也检查了只读账本的统计明细。
+- 注意：`.barrow` 新增了 `data-cat` 和 `.chev`，`test-exclude.mjs` 直接读 `#catBars` 文本仍通过；统计页的明细行也是 `.row[data-id]`，但账本页在 DOM 里排在统计页前面，所以 `document.querySelector('.row[data-id=…]')` 仍先命中账本行。
+
+## 5.7 多用户版（`server/`，2026-12-25 起）
+
+用户提出「不只我一个人用，可以有不同的账户」。已敲定：**买服务器自建**、**用户名 + 密码**、**每人独立账本 + 共享同一本账（两种都要）**、**完全开放注册**、**共享成员权限可切换（可编辑 / 只读）**。用户明确要求：**先单独做代码，放到服务器之前根目录单机版还要正常用**——所以多用户版全部放在 `server/`，根目录 `index.html / sw.js / manifest.json` 不动，GitHub Pages 单机版照旧。
+
+**结构（别破坏的约定）**
+- 后端 `server/app.py`：Python 3 标准库 + SQLite（`users/sessions/books/book_members/invites` 五张表），无第三方依赖。默认 `127.0.0.1:8787`（由 Caddy 反代）；`--host --port --data-dir --public --no-rate-limit --quiet --no-trust-proxy --backup-hours`。数据目录默认 `server/data/`（已进 `.gitignore`）。
+- 前端 `server/public/index.html` **是生成文件，不要手改**：由 `python3 server/build/build_multi.py` 从根 `index.html` 复制后注入 `build/piece_a.js`（数据层/账号/缓存/save）＋ `build/piece_b.js`（合并/API/同步/账本设置/邀请/成员）＋ `build/extra.css`，并删掉 GitHub 云同步与 inbox 段落。改根 `index.html` 的结构后重跑脚本；脚本里的 `rep()` 找不到原文会直接断言失败（说明根文件结构变了要同步改脚本），末尾会打印残留检查（`renderCloudSync` 等不应再出现）。
+- 同步/合并规则与单机版云同步同一套（`mergeRemoteData`、LWW + tie-break、墓碑/水位线、`normRecord/normBudget/normCategories`），不要另写一套。本地键：`jz_auth_v1`（token）、`jz_books_v1`（`{books,current,cache:{id:{data,rev,dirty}}}`）；`save()` 写缓存并 900ms 防抖 → `doSyncBook` GET→合并→有 dirty 再 PUT（带 `rev`，409 自动重拉合并重试最多 3 轮）。
+- 权限：`owner` / `editor` / `viewer`。默认账本 `is_default=1` 不能删、不能退出；所有者不能被改权限/移除。邀请码 `role∈{editor,viewer}`、1–720 小时、可撤销、可多次使用。后端非成员一律 403（不泄露账本是否存在），viewer 写操作在 `_require_editor` 再拦；前端 `requireEdit()` 守 `openEntry/commitEntry/deleteEntry/openBudgetEditor/clearExcludedInCycle/doImport/entryExcludeBtn/save()`，`body.readonly-book` 隐藏 FAB 与可编辑设置（`#settingsEditable/#settingsEditable2`）。
+- 接口响应形状：`GET /api/books/<id>` → `{ok, book:{…含 rev}, data}`（**rev 在 `book` 里**）；`PUT` body `{rev,data}` → `{rev,updatedAt}`；冲突 409 `{ok:false, conflict:true, rev, data, updatedAt}`；`POST /api/invites/<code>/accept` → `{book, joined, invitedRole}`。改接口要同步改 `server/tests/test_api.py`、`server/tests/test_e2e.mjs` 与 `server/README.md` 的接口表。
+- 安全：PBKDF2-HMAC-SHA256 20 万轮 + 16B 盐；会话 token 只存 SHA-256、90 天 TTL；按 IP 限流（信任 Caddy 的 `X-Forwarded-For`）；静态文件白名单 + CSP；请求体 ≤2MB、账本数据 ≤1MB；每 6 小时自动备份到 `<data-dir>/backups/` 保留 14 份。
+- 部署：`server/deploy/install.sh 域名`（Ubuntu 24.04；装 Caddy 自动 HTTPS → `/opt/jizhang` + systemd `jizhang.service` → 数据在 `/var/lib/jizhang`）。**尚未在真实 VPS 上实跑过**，第一次部署报错要如实排查。多用户版**需要 HTTPS 才能离线**（同单机版）。
+- 多用户版测试：
+
+```bash
+python3 server/tests/test_api.py     # 后端接口（自带临时库/随机端口）
+node server/tests/test_e2e.mjs       # 真后端 8797 + 无头 Chrome（约 55 项）
+```
+
+- 注意：`test_e2e.mjs` 里**每次 `logout()` 后旧 token 失效**，后续用 `auth()` 取当前 token；`GET /api/books/<id>` 的 rev 在 `body.book.rev`。用户没让打字「推送」前不要 commit/push。
+
 ## 6. 怎么测试
 
 ```bash
@@ -218,7 +259,18 @@ node tests/test-cloud.mjs
 
 # 8. 金额双键盘输入测试（自带 8795 端口；会写 /tmp/jz-build/amount-entry.png）
 node tests/test-amount.mjs
+
+# 8b. 统计页每日柱状图 + 分类明细 + 常用备注测试（自带 8796 端口；截图 stats-daily.png / stats-daily-dark.png / stats-cat-detail.png / entry-note-chips.png）
+node tests/test-stats-notes.mjs
+
+# 9. 多用户版后端接口测试（server/）
+python3 server/tests/test_api.py
+
+# 10. 多用户版端到端测试（自带 8797 端口 + 无头 Chrome；会写 /tmp/jz-build/multi-*.png）
+node server/tests/test_e2e.mjs
 ```
+
+改了多用户版前端素材（`server/build/*`）或根 `index.html` 后，先 `python3 server/build/build_multi.py` 重新生成再跑 9、10，并顺带跑一遍根目录单机版测试确认没有回归（根版和生成版共用同一份记账代码）。
 
 `screenshot.py` 会往 localStorage 灌一批假数据，然后走完「看账本 → 看统计 → 改周期 → 记一笔 → 保存」的流程，顺便出浅色/深色两套截图。**改了 UI 就跑一遍看截图**，布局问题（元素重叠、溢出、空格子）只有看图才能发现，验证器和单元测试抓不到。
 
@@ -226,9 +278,9 @@ WSL 的 Chromium 默认没有 emoji 字体，截图里分类图标会变成方�
 
 ## 7. 部署
 
-**现状**：只在本地跑过。用户已明确计划**后续部署到阿里云**。
+**现状**：单机版仍只在本地跑过；多用户版已写好代码与一键部署脚本，等用户买服务器 + 域名后执行 `server/deploy/install.sh`（见 5.7 与 `server/README.md`）。用户已明确计划**后续部署到阿里云**。
 
-这是个纯静态站点，没有后端。阿里云上任选其一：
+单机版（根目录）是个纯静态站点，没有后端。阿里云上任选其一：
 
 - **OSS + 自定义域名 + HTTPS 证书**（最省钱，几块钱一个月，适合这种纯静态）
 - **轻量应用服务器 + Nginx**（如果以后想加后端同步功能，留了余地）

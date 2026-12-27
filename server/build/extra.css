@@ -1,0 +1,49 @@
+
+/* ---------- 多用户：登录 / 注册 ---------- */
+#authGate{position:fixed;inset:0;z-index:300;display:none;align-items:center;justify-content:center;padding:24px;background:var(--bg);}
+#authGate.show{display:flex;}
+.auth-card{width:100%;max-width:360px;background:var(--surface);border-radius:18px;box-shadow:var(--card-shadow);padding:22px 18px 18px;}
+.auth-logo{width:56px;height:56px;margin:0 auto 8px;border-radius:16px;background:var(--surface-2);display:flex;align-items:center;justify-content:center;overflow:hidden;}
+.auth-logo img{width:50px;height:50px;border-radius:12px;display:block;}
+.auth-title{text-align:center;font-size:20px;font-weight:800;color:var(--text-primary);letter-spacing:1px;}
+.auth-sub{text-align:center;font-size:12px;color:var(--text-secondary);margin:4px 0 14px;}
+.auth-tabs{display:flex;gap:8px;margin-bottom:12px;}
+.auth-tabs button{flex:1;padding:9px 0;border-radius:10px;background:var(--surface-2);color:var(--text-secondary);font-size:15px;font-weight:700;}
+.auth-tabs button.active{background:var(--go-bg);color:var(--go-ink);}
+.auth-card input{width:100%;background:var(--surface-2);border:none;border-radius:10px;padding:12px;font-size:15px;color:var(--text-primary);outline:none;margin-bottom:10px;}
+.auth-card input::placeholder{color:var(--text-tertiary);}
+.auth-err{min-height:18px;font-size:13px;color:var(--danger);font-weight:600;padding:0 2px 6px;}
+.auth-go{width:100%;padding:13px;border-radius:12px;background:var(--go-bg);color:var(--go-ink);font-size:16px;font-weight:800;text-align:center;cursor:pointer;}
+.auth-go[disabled]{opacity:.55;}
+.auth-hint{font-size:12px;color:var(--text-tertiary);line-height:1.7;padding-top:12px;text-align:center;}
+
+/* ---------- 多用户：设置页里的账本 / 成员 / 邀请 ---------- */
+.book-item{cursor:pointer;}
+.book-item.on{background:var(--surface-2);}
+.book-cur{font-size:11px;font-weight:800;color:var(--go-ink);background:var(--go-bg);padding:3px 8px;border-radius:8px;flex:none;}
+.book-meta{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:2px 14px 8px;font-size:12px;color:var(--text-secondary);font-weight:600;}
+#syncState{min-width:0;}
+#syncState.err{color:var(--danger);}
+.btn.mini{flex:none;padding:8px 12px;font-size:13px;border-radius:9px;box-shadow:0 1px 2px rgba(0,0,0,.08);cursor:pointer;}
+.book-acts{display:flex;flex-wrap:wrap;gap:8px;padding:2px 14px 10px;}
+.book-acts .btn{flex:none;}
+.mem-row{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--sep);font-size:14px;}
+.mem-row:last-child{border-bottom:none;}
+.mem-row .nm{flex:1;min-width:0;font-weight:700;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.mem-row .rl{font-size:12px;color:var(--text-secondary);font-weight:700;flex:none;}
+.mem-row .btn.mini{padding:6px 10px;font-size:12px;}
+.inv-code{font-family:ui-monospace,Menlo,monospace;font-size:26px;font-weight:800;letter-spacing:2px;text-align:center;color:var(--text-primary);background:var(--surface-2);border-radius:12px;padding:14px 8px;margin:2px 14px 10px;user-select:all;-webkit-user-select:all;}
+.inv-row{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--sep);font-size:12px;color:var(--text-secondary);}
+.inv-row:last-child{border-bottom:none;}
+.inv-row .cd{font-family:ui-monospace,Menlo,monospace;font-size:14px;font-weight:800;color:var(--text-primary);letter-spacing:1px;flex:none;}
+.inv-row .grow{flex:1;min-width:0;line-height:1.5;}
+.inv-row .btn.mini{padding:6px 10px;}
+.form-lab{font-size:12px;font-weight:700;color:var(--text-secondary);padding:0 14px 6px;}
+.form-sel{width:calc(100% - 28px);margin:0 14px 12px;background:var(--surface-2);border:none;border-radius:10px;padding:10px 12px;font-size:15px;font-weight:700;color:var(--text-primary);}
+.form-inp{width:calc(100% - 28px);margin:0 14px 12px;background:var(--surface-2);border:none;border-radius:10px;padding:11px 12px;font-size:15px;color:var(--text-primary);outline:none;letter-spacing:1px;}
+.form-inp::placeholder{color:var(--text-tertiary);letter-spacing:0;}
+.msg-line{min-height:16px;padding:0 14px 10px;font-size:13px;font-weight:600;color:var(--danger);}
+
+/* 只读账本：隐藏加号和设置里可编辑的区块 */
+body.readonly-book .fab{display:none !important;}
+body.readonly-book #settingsEditable, body.readonly-book #settingsEditable2{display:none;}
