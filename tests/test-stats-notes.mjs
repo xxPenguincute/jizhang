@@ -172,6 +172,16 @@ async function main() {
     await reload();
     check((await text('#sumExpense')).trim() === '140.00', `账本顶部支出 140.00（实际 ${(await text('#sumExpense')).trim()}；已排除的 100 不计）`);
 
+    console.log('【1.5】记账面板 DOM 结构：页面键盘/保存键必须在面板里，不能被挤出去');
+    await openFab();
+    check(await evalJS(`document.getElementById('keypad').closest('#entrySheet') === document.getElementById('entrySheet')`), '页面数字键盘（含保存键）在 #entrySheet 里面');
+    check(await evalJS(`!!document.getElementById('entryExcludeBtn').closest('#entryExcludeWrap') && document.getElementById('entryExcludeBtn').closest('#entrySheet') === document.getElementById('entrySheet')`), '「排除这笔」按钮在 #entryExcludeWrap 里面');
+    check(await evalJS(`document.getElementById('noteChips').closest('#entrySheet') === document.getElementById('entrySheet')`), '常用备注行在 #entrySheet 里面');
+    check(await evalJS(`(()=>{ const el=document.getElementById('entryExcludeWrap'); return getComputedStyle(el).display === 'none'; })()`), '新建记录时「排除这笔」整块隐藏');
+    const okHit = await evalJS(`(()=>{ const k=document.querySelector('#keypad .key[data-k="ok"]'); const r=k.getBoundingClientRect(); if(!(r.width>0 && r.height>0)) return 'empty'; if(r.bottom > innerHeight || r.top < 0) return 'off:' + Math.round(r.top) + '/' + Math.round(r.bottom); const el=document.elementFromPoint(r.left + r.width/2, r.top + r.height/2); return (el === k || (el && k.contains(el))) ? 'ok' : 'covered:' + (el ? (el.id || el.className || el.tagName) : 'none'); })()`);
+    check(okHit === 'ok', `面板打开时「保存」键完整显示在屏幕里且点得到（实际 ${okHit}）`);
+    await closeEntry();
+
     console.log('【2】统计页：本周期每天的柱状图');
     await openStats();
     check(await shown('#view-stats'), '切到统计 tab');

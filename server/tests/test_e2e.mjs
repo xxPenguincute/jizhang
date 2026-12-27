@@ -187,6 +187,12 @@ async function main() {
     check((await text('#cycleTitle')).includes('月') || (await text('#cycleTitle')).length > 0, '主界面渲染出周期标题');
 
     console.log('【3】记一笔 → 自动同步到服务器');
+    await gotoLedger();
+    await click('#fab'); await sleep(380);
+    check(await evalJS(`document.getElementById('keypad').closest('#entrySheet') === document.getElementById('entrySheet')`), '记账面板里包含页面数字键盘与保存键');
+    const okHit = await evalJS(`(()=>{ const k=document.querySelector('#keypad .key[data-k="ok"]'); const r=k.getBoundingClientRect(); if(!(r.width>0 && r.height>0)) return 'empty'; if(r.bottom > innerHeight || r.top < 0) return 'off'; const el=document.elementFromPoint(r.left + r.width/2, r.top + r.height/2); return (el === k || (el && k.contains(el))) ? 'ok' : 'covered'; })()`);
+    check(okHit === 'ok', '保存键显示在屏幕内且点得到（实际 ' + okHit + '）');
+    await click('#entryCancel'); await sleep(380);
     await addRecord('38.5');
     const abook = await bookOf(a1.token);
     const srv1 = await waitSynced(a1.token, abook.id, r => Array.isArray(r.data && r.data.records) && r.data.records.some(x => x.amount === 38.5), 8000);
